@@ -72,8 +72,14 @@ try {
         exit 1
     }
 
-    Write-Host '[2/5] unit tests under coverage'
+    # Hardware-dependent live-sniff tests are skipped under CI/coverage: with Npcap installed
+    # scapy may leave NpcapHelper.exe inheriting stdout, hanging pipe consumers.  The plain
+    # local `unittest discover` run still exercises them (0 skip).
+    $oldSkipHw = $env:NETOPS_SKIP_LIVE_HW
+    $env:NETOPS_SKIP_LIVE_HW = '1'
+    Write-Host '[2/5] unit tests under coverage (hardware live sniff skipped via NETOPS_SKIP_LIVE_HW=1)'
     $testCode = Invoke-Py -Arguments @('-m', 'coverage', 'run', '-m', 'unittest', 'discover', '-s', 'netops/tests', '-t', '.')
+    if ($null -eq $oldSkipHw) { Remove-Item Env:NETOPS_SKIP_LIVE_HW -ErrorAction SilentlyContinue } else { $env:NETOPS_SKIP_LIVE_HW = $oldSkipHw }
     if ($testCode -ne 0) {
         Write-Host "ERROR: unit tests failed (exit $testCode)"
     }

@@ -84,3 +84,12 @@ NetOps 网络诊断助手 —— 使用说明
     会生成 selftest-report.json（各项是否通过）和 selftest-trace.txt。
   · 双击没反应：查看程序目录下有没有 netops-crash.log，把它发给维护人。
   · 常见位置：历史记录与抓包文件在 netops\logs\，报告在 netops\logs\reports\，执行备份在 netops\logs\backups\，诊断包在 netops\logs\bundles\。
+
+八、数字签名说明（开发/内部试用）
+  · 本包的 NetOps.exe、NetOpsCLI.exe、NetOps-Setup.exe 由自签证书 “NetOps Local Code Signing” 签名
+    （仅内部试用；默认不受 Windows 信任，首次运行仍可能提示“未知发布者”，SmartScreen 仍可能拦截）。
+  · 如需在本机信任：以当前用户运行 dev-signing\install-dev-cert.ps1（本包自带；仓库里是 scripts\install-dev-cert.ps1）。
+    Windows 会弹出安全确认，核对指纹后点“是”；也可手动把 dev-signing\NetOps-Local-CodeSigning.cer 导入
+    “受信任的根证书颁发机构”与“受信任的发布者”。信任后 Get-AuthenticodeSignature 状态应为 Valid；
+    撤销用 dev-signing\uninstall-dev-cert.ps1（仓库里是 scripts\uninstall-dev-cert.ps1）。
+  · 对外正式发布必须用受信任的商业/组织证书重建（build_dist.ps1 -SignPfx ...），不要把开发证书当作公开信任根。
