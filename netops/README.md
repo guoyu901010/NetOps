@@ -146,7 +146,9 @@
 - 覆盖率配置 `.coveragerc`：`source=netops`，`omit=netops/tests/*`，`fail_under=75`；当前 **714 项测试（33 个文件）**；本地全量与 CI 均 **714 OK / 0 skip**，源代码覆盖 **80%**（11,015 行语句 / 2,236 未覆盖；`artifacts/coverage.xml` line-rate 0.7970），HTML 报告已生成（被 `.gitignore` 忽略）。
 - **硬件抓包测试与管道挂起（根因已隔离）**：装有 Npcap 的机器上，scapy 实时 sniff 可能残留 `NpcapHelper.exe` 继承 stdout，让 `pwsh ... | Select-Object` 等管道消费者等到超时。`test_capture_live.py` 的 3 项硬件 sniff 用例（valid/invalid filter、preset-stop capture）现在都在**子 Python 进程**里执行：`subprocess.run(..., stdout=DEVNULL, stderr=DEVNULL, timeout=45~60)`，父进程不再 import/调用 scapy 的 sniff，任何 NpcapHelper 都碰不到父进程的 stdout 管道；超时直接失败（不再静默卡住）。`scripts/coverage.ps1` **不再设置** `NETOPS_SKIP_LIVE_HW`，CI 跑满 714 项；`NETOPS_SKIP_LIVE_HW=1` 只保留为紧急人工跳过开关（3 项硬件检查）。
 - `requirements-dev.txt`：`scapy==2.8.0`、`coverage==7.17.3`、`pywin32==312`、`PyYAML==6.0.3`；`.gitignore` 忽略 `__pycache__`、`.coverage*`、`artifacts/`、`htmlcov/`、`build/`、`dist/`、`.cowork-temp/`、`netops/logs/`、`netops/config.json`、`netops/inventory.json`。
-- 注意：已初始化本地 git 仓库（提交 + `v0.1.0` tag）；GitHub Actions workflow 仍需推送远端后才真正在托管 runner 上运行（当前无远端/`gh`，无法 push）。已做 clean-clone 模拟：`git clone --local` 到无 `dist/`/`artifacts/` 的临时目录后运行 `scripts/ci.ps1` → exit 0、42.9s、`Ran 714 tests — OK (skipped=2)`（仅 2 项依赖已构建 Setup.exe 的产物测试跳过）、覆盖率 79.70%；已通过 YAML 结构测试、PowerShell AST 解析及本机 pwsh 7 / Windows PowerShell 5.1 运行验证。
+- **GitHub 托管 CI 已实跑通过**：私有仓库 `guoyu901010/NetOps`（`main` + `v0.1.0` tag）；run [50765477852](https://github.com/guoyu901010/NetOps/actions/runs/50765477852) **success**——`windows-latest` + Python 3.13，`Ran 714 tests in 33.523s — OK (skipped=4)`（2 项安装器产物测试因无 dist 跳过 + 2 项无 Npcap 的硬件 sniff 跳过），覆盖率 79.70%，CLI/doctor 冒烟通过。
+  - 托管 runner 暴露并修复的两个问题：① IPv6 pcap 测试用裸 `Ether()` 被解析到不存在的“Microsoft Loopback Adapter” → 改为显式 src/dst MAC（`test_pcap_analyzer.py`）；② 账号 artifact 存储配额耗尽使 `upload-artifact` 步骤失败 → 3 个 upload 步骤加 `continue-on-error: true`（覆盖率仍打印在 job log；配额恢复后自动可传）。
+  - 另做过 clean-clone 本地模拟：`git clone --local` 到无 `dist/`/`artifacts/` 的临时目录 → `scripts/ci.ps1` exit 0、42.9s、`Ran 714 tests — OK (skipped=2)`；本机 pwsh 7 / Windows PowerShell 5.1、YAML/AST 校验均通过。CI 不构建安装器（需 PyInstaller/Inno/签名证书）。
 
 ## 打包发布 / 安装 / 签名
 
