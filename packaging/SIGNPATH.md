@@ -2,7 +2,7 @@
 
 官方页面：<https://signpath.org/> · 条款：<https://signpath.org/terms> · 申请表：<https://signpath.org/apply>
 
-> 状态（2026-12-21）：**尚未提交申请**；项目已选择 MIT 协议、仓库已公开，申请表单需要维护者联系邮箱与对条款的确认。
+> 状态（2026-12-21）：**尚未提交申请**；项目已选择 MIT 协议、仓库已公开，GitHub Release `v0.1.0` 已发布（<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>）。申请表单还需要维护者联系邮箱与对 Terms/Code of Conduct 的确认。
 > 审核结果与时长由 SignPath Foundation 决定；本文档是申请材料与通过后的接入步骤。
 
 ## 1. 免费签名是什么
@@ -22,7 +22,7 @@
 |---|---|---|
 | OSI 开源协议 | ✅ | 根目录 [`LICENSE`](../LICENSE) 为 MIT（© 2026 guoyu901010） |
 | 公开仓库 | ✅（本轮改 public） | <https://github.com/guoyu901010/NetOps> |
-| 已发布（Released） | ⏳ | 需创建 GitHub Release `v0.1.0`（见下）；当前预构建是自签开发证书，正式签名待 SignPath 通过后出新版 |
+| 已发布（Released） | ✅ | GitHub Release `v0.1.0`（2026-12-21，pre-release）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>；当前预构建是自签开发证书，正式签名待 SignPath 通过后出新版 |
 | 有文档 | ✅ | 根 [`README.md`](../README.md)、[`netops/README.md`](../netops/README.md)、[`HANDOVER.md`](../HANDOVER.md)、`packaging/使用说明.txt` |
 | 活跃维护 | ✅ | 2026-12-19 起持续迭代，CI 通过 |
 | 无专有组件/商业双授权 | ✅ | 项目代码 MIT；依赖均为开源（scapy GPL-2.0、pywin32 PSF、Pillow HPND、PyYAML MIT、coverage Apache-2.0 等）；不包含闭源组件 |
