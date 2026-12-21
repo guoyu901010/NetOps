@@ -316,7 +316,7 @@ def _compliance_findings(ev: Any) -> list[dict[str, Any]]:
                       "并更换已暴露的口令。")
             cmds = _pick_commands(
                 vendor,
-                ["local-user <用户名> password irreversible-cipher <REDACTED_DEVICE_HASH>
+                ["local-user <用户名> password irreversible-cipher <REDACTED_DEVICE_HASH>"],
                 ["username <用户名> secret <新口令>", "enable secret <新口令>"],
                 [],
             )
