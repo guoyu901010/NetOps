@@ -466,7 +466,7 @@ class CheckScriptDryRunTests(unittest.TestCase):
         if not exe:
             self.skipTest("Windows PowerShell 5.1 not available (needed for -ExtraArgs containing quotes)")
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             fake, cfg, logs, inv, out = self._dry_env(tmp)
             extra = '--device-config "C:\\My Configs\\dev.cfg" --dry-run'
             proc = _run_ps(CHECK_SCRIPT, "-CliPath", fake, "-ConfigPath", cfg, "-OutDir", out,
@@ -490,7 +490,7 @@ class CheckScriptDryRunTests(unittest.TestCase):
 
     def test_dryrun_with_inventory_plans_online_batch_and_options(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             fake, cfg, logs, inv, out = self._dry_env(tmp, inventory=True)
             proc = _run_ps(CHECK_SCRIPT, "-CliPath", fake, "-ConfigPath", cfg, "-OutDir", out,
                            "-InventoryPath", inv, "-TrendDays", "14", "-Workers", "3",
@@ -508,7 +508,7 @@ class CheckScriptDryRunTests(unittest.TestCase):
 
     def test_dryrun_skip_online_batch(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             fake, cfg, logs, inv, out = self._dry_env(tmp, inventory=True)
             proc = _run_ps(CHECK_SCRIPT, "-CliPath", fake, "-ConfigPath", cfg, "-OutDir", out,
                            "-SkipOnlineBatch", "-DryRun")
@@ -533,7 +533,7 @@ class CheckScriptDryRunTests(unittest.TestCase):
 
     def test_dryrun_missing_cli_path_fails_and_writes_nothing(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             cfg, logs, inv = _write_config(tmp)
             out = tmp / "scheduled"
             proc = _run_ps(CHECK_SCRIPT, "-CliPath", tmp / "nope.exe", "-ConfigPath", cfg, "-OutDir", out, "-DryRun")
@@ -547,7 +547,7 @@ class CheckScriptDryRunTests(unittest.TestCase):
         if not exe:
             self.skipTest("Windows PowerShell 5.1 not available (needed for -ExtraArgs containing quotes)")
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             fake, cfg, logs, inv, out = self._dry_env(tmp)
             cases = [
                 (["-TrendDays", "0"], "-TrendDays"),
@@ -586,7 +586,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_healthy_run_writes_artifacts_and_exits_0(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             proc, out, logs, cfg, inv, trace = _run_check(tmp)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             latest = _read_json(out / "latest.json")
@@ -646,7 +646,7 @@ class CheckScriptRunTests(unittest.TestCase):
         if not exe:
             self.skipTest("Windows PowerShell 5.1 not available (needed for -ExtraArgs containing quotes)")
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             extra = '--device-config "C:\\My Configs\\dev.cfg" --dry-run'
             proc, out, logs, cfg, inv, trace = _run_check(tmp, "-ExtraArgs", extra, exe=exe)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -660,7 +660,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_abnormal_diagnosis_is_attention_exit_1(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             proc, out, logs, cfg, inv, trace = _run_check(tmp, mode="abnormal")
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             latest = _read_json(out / "latest.json")
@@ -676,7 +676,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_evidence_errors_are_attention_even_when_diagnosis_normal(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             proc, out, logs, cfg, inv, trace = _run_check(tmp, mode="evidence-error")
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             latest = _read_json(out / "latest.json")
@@ -689,7 +689,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_online_batch_runs_when_inventory_exists(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             fake = _write_fake_cli(tmp)
             cfg, logs, inv = _write_config(tmp, inventory_exists=True)
             out = tmp / "scheduled"
@@ -723,7 +723,7 @@ class CheckScriptRunTests(unittest.TestCase):
     def test_online_batch_failed_or_unhealthy_devices_are_attention(self):
         for mode in ("batch-fail", "batch-fault"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
-                tmp = Path(td)
+                tmp = Path(td).resolve()
                 fake = _write_fake_cli(tmp)
                 cfg, logs, inv = _write_config(tmp, inventory_exists=True)
                 out = tmp / "scheduled"
@@ -749,7 +749,7 @@ class CheckScriptRunTests(unittest.TestCase):
     def test_online_batch_step_error_is_attention_exit_1(self):
         for mode in ("batch-invalid", "batch-crash"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
-                tmp = Path(td)
+                tmp = Path(td).resolve()
                 fake = _write_fake_cli(tmp)
                 cfg, logs, inv = _write_config(tmp, inventory_exists=True)
                 out = tmp / "scheduled"
@@ -769,7 +769,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_trend_failure_is_attention_but_run_result_kept(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             proc, out, logs, cfg, inv, trace = _run_check(tmp, mode="trend-fail")
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             latest = _read_json(out / "latest.json")
@@ -783,7 +783,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_core_run_failure_exits_2_and_skips_remaining_steps(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             proc, out, logs, cfg, inv, trace = _run_check(tmp, mode="run-fail")
             self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
             latest = _read_json(out / "latest.json")
@@ -800,7 +800,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_run_without_new_incident_exits_2(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             proc, out, logs, cfg, inv, trace = _run_check(tmp, mode="no-incident")
             self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
             latest = _read_json(out / "latest.json")
@@ -810,7 +810,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_lock_held_skips_exit_3_without_touching_latest(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             first, out, logs, cfg, inv, trace = _run_check(tmp)
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
             before_latest = (out / "latest.json").read_bytes()
@@ -839,7 +839,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_stale_lock_with_dead_pid_is_recovered(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             fake = _write_fake_cli(tmp)
             cfg, logs, inv = _write_config(tmp)
             out = tmp / "scheduled"
@@ -854,7 +854,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_retention_keeps_newest_runs(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             fake = _write_fake_cli(tmp)
             cfg, logs, inv = _write_config(tmp)
             out = tmp / "scheduled"
@@ -876,7 +876,7 @@ class CheckScriptRunTests(unittest.TestCase):
 
     def test_default_outdir_follows_cli_workspace_for_cmd_wrapper(self):
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             fake = _write_fake_cli(tmp)
             cfg, logs, inv = _write_config(tmp)
             wrapper = tmp / "NetOpsCLI.cmd"
@@ -897,7 +897,7 @@ class CheckScriptRunTests(unittest.TestCase):
         if not exe:
             self.skipTest("PowerShell 7 (pwsh) not available")
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             proc, out, logs, cfg, inv, trace = _run_check(tmp, exe=exe)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             latest = _read_json(out / "latest.json")
@@ -951,7 +951,7 @@ class RegisterScriptTests(unittest.TestCase):
         if not exe:
             self.skipTest("Windows PowerShell 5.1 not available (task host required for embedded quotes)")
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
+            tmp = Path(td).resolve()
             spaced = tmp / "net ops data"
             spaced.mkdir()
             cfg = spaced / "my config.json"
@@ -1011,7 +1011,7 @@ class RegisterScriptTests(unittest.TestCase):
         if not exe:
             self.skipTest("Windows PowerShell 5.1 not available")
         with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td) / "net ops roundtrip"
+            tmp = Path(td).resolve() / "net ops roundtrip"
             tmp.mkdir(parents=True)
             echo = tmp / "echo args.ps1"
             echo.write_text(ECHO_SCRIPT, encoding="ascii")
