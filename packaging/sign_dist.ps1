@@ -62,7 +62,7 @@ if ($Pfx) {
     if ($signtool) {
         Write-Host "sign_dist: signing with signtool $signtool (PFX)"
         foreach ($f in $wanted) {
-            $args = @('sign', '/fd', 'sha256', '/f', $Pfx, '/fd', 'sha256')
+            $args = @('sign', '/fd', 'sha256', '/f', $Pfx)
             if ($PfxPassword) { $args += @('/p', $PfxPassword) }
             if ($TimestampUrl) { $args += @('/tr', $TimestampUrl, '/td', 'sha256') }
             $args += $f

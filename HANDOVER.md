@@ -306,6 +306,8 @@ NetOps/
 - 2026-12-21 16:16~16:20：**真实打包 exe 可见桌面验收（部分）**：CUA `getApp` 本次获批；`dist\NetOps\NetOps.exe` 启动后 `app.getWindows()` 出现「NetOps 首次使用向导」+主窗口「NetOps 网络诊断助手 v0.1.0（只读）」（`dist/NetOps/netops/config.json` 不存在 → 首次向导确实自动弹出）。CUA `getScreenshot` 对 Tk 窗口报 `NATIVE_OPERATION 0x80070057`；改用 PrintWindow 捕获我们已获授权的两个 NetOps 窗口（`netops/logs/gui-desktop-onboarding.png` 796x679、`gui-desktop-main.png` 1256x879），目视确认向导 7 项环境检查（Npcap 1.10.7.0 ok；配置/设备清单 info 等）与主界面一键体检页正常渲染。`click`/`pressKey` 未激活 Tk 按钮（UIA Invoke 只设焦点；窗口后台消息对 Tk 按钮无效）；向导后续用原生 Window.Close 关闭（mark=false，无 config）。Alt+F4 关闭主窗口 → `isOnScreen=false`、进程 19964 存活/Responding、`MainWindowHandle=0` → 关闭到托盘成功；枚举到隐藏窗口 `NetOpsTrayIcon_19964_*`（“NetOps Tray”）。向其 PostMessage `WM_COMMAND 100` → 主窗口恢复可见（`IsWindowVisible=1`）；`WM_COMMAND 101` → 托盘/主窗口销毁、进程退出。随后再次启动（pid 10528）复现向导，PrintWindow 重拍后同样经托盘 101 干净退出。失败尝试：早前两次 `getApp` 授权超时（§18），未绕过。
 - 2026-12-21 16:21：**真实 Npcap 实时抓包**（打包版 CLI）：`NetOpsCLI.exe capture --timeout 4 --count 20 --out live.pcapng` → rc=0、`ok:true`、`packets:20`、`bytes:3409`、pcapng 4212 B、`mutated:false`；GUI 抓包页鼠标流程未做（coordinate clicks受限）。
 - 2026-12-21 16:44：**clean-clone CI 模拟**（`git clone --local` 到临时目录，无 `dist/`、无 `artifacts/`）：`scripts/ci.ps1` exit 0、42.9s、CI PASSED；`Ran 714 tests in 34.406s — OK (skipped=2)`——仅 2 项需要已构建 `dist/NetOps-Setup.exe` 的安装器产物测试跳过（clean checkout 预期），其余 712 通过；覆盖率 11,015 / 8,779 = 79.70%。临时 clone 已删。
+- 2026-12-21 16:54~17:05：**GitHub 托管 CI 实跑**：创建私有仓库 `guoyu901010/NetOps` 并 push；首轮 3 个 IPv6 测试因 `Ether()` 默认网卡 MAC 失败 → 显式 MAC 修复（51f4673）；次轮 tests/coverage 绿，但账号 artifact 配额耗尽使 upload 失败 → 3 个 upload 设 `continue-on-error`（8523f5f）；第三轮 **success**（run 50765477852，714 OK / skipped=4 / coverage 79.70%）。最终文档提交 ce6914e 的 main run 50765968487 与 tag run 50765958514 均 **success**。
+- 2026-12-21 17:00：**商业证书路径准备**：`sign_dist.ps1` 去重复 `/fd`；一次性 PFX（由开发证书导出，签完删除）走 `-Pfx` fallback 签 `NetOps.exe` 副本 → Valid、exit 0；新增 `packaging/CERTIFICATES.md`；`-IncludeDevSigning` 条件已在 §19 实现。没有商业证书 → 对外受信签名仍待用户提供 PFX/指纹。
 - 2026-12-21 16:45：**证书生命周期实测**：运行 `scripts\uninstall-dev-cert.ps1` → Root/TrustedPublisher 移除，`NetOps.exe` 状态回 `UnknownError`；再运行 `scripts\install-dev-cert.ps1` → 三个 exe 恢复 `Valid`（最终保持已信任状态）。
 - 2026-12-21 16:38：**最终重建（自签、已受信）**：`build_dist.ps1` 成功 → `NetOps.exe` 8,556,168 B；`NetOpsCLI.exe` 8,333,760 B；zip **33,697,583 B** / SHA256 `97fb1f507bf0b46e06cf832bcc224d99379bd71ec7374826d62318eb34afe6d1`；`NetOps-Setup.exe` **29,723,024 B** / SHA256 `397544c2ee4922a31c4bb9e817901071b671e98fe1a142ed4820e40b0c5ccfba`；zip entries 1404（含 CLI + `dev-signing/` 证书/README/install/uninstall 脚本）；三个 exe `Get-AuthenticodeSignature` 均 **Valid**；`NetOps.exe --selftest` 8/8、tray=True；`NetOpsCLI.exe --version` = 0.1.0；静默安装 rc=0 → exe/CLI/dev-signing 齐全 → 安装版签名 Valid → 安装版 selftest rc=0 → CLI --version rc=0 → 卸载 rc=0，0.5s 后目录清除。
 - 2026-12-21 16:23~16:35：**收尾**：① `certutil -user -addstore -f Root packaging\dev-signing\NetOps-Local-CodeSigning.cer` rc=0（无需 UI；此前 Import-Certificate/.NET 方式的 UI 限制已绕开为 certutil，非绕过安全提示）→ `Get-AuthenticodeSignature` 对 `NetOps.exe`/`NetOpsCLI.exe`/`NetOps-Setup.exe` 均 **Valid**；`scripts\install-dev-cert.ps1` 实测 exit 0；`sign_dist.ps1 -VerifyOnly` exit 0。② `test_capture_live.py` 改子进程隔离（DEVNULL+timeout）；`test_capture_live`+`test_signing_assets` 11 tests OK 6.1s；普通全量 `Ran 714 tests in 27.299s — OK`（0 skip）；`scripts\ci.ps1` exit 0、44.9s、CI PASSED、714 全跑 0 skip、覆盖率 80%（11,015 stmts / 2,236 miss，line-rate 0.7970）。③ `_print_json` GBK 降级 `✓→√`、`✗→×`；`test_cli_console_encoding.py` 2 项通过。④ `build_dist.ps1` 新增 `-IncludeDevSigning`；`dev-signing/` 只在自签构建（自动/该指纹）或显式开关时随包。
@@ -577,6 +579,23 @@ NetOps/
 6. **本轮涉及 GitHub 侧变更**：新建私有仓库 `guoyu901010/NetOps`；push main/tag；Actions 运行 5 次（旧 tag 2 次失败/旧 push 失败/2 次主分支失败诊断/最终成功；详见 Actions 页）。
 
 本轮新增/改动文件：`.github/workflows/ci.yml`（upload continue-on-error）、`netops/tests/test_pcap_analyzer.py`（IPv6 测试显式 MAC）、`HANDOVER.md`、`netops/README.md`；GitHub 侧新建私有仓库 + remote。
+
+---
+
+## 21. 2026-12-21 收尾：最终托管 run 与商业证书接入准备
+
+1. **最终 main + tag 的 GitHub Actions 均通过**：提交 `ce6914e` 推送后，两个 run 都 `success`：
+   - main push：https://github.com/guoyu901010/NetOps/actions/runs/50765968487
+   - tag push：https://github.com/guoyu901010/NetOps/actions/runs/50765958514
+   - 对应 `windows-latest` 714 tests `OK (skipped=4)`、coverage 79.70%、CLI/doctor smoke 通过；upload-artifact 因账号配额报错但被 `continue-on-error` 忽略。
+2. **商业受信证书（第 2 项）**：本机没有任何受信商业代码签名证书（`CurrentUser\My` 中只有我们新建的 NetOps 自签 + 另外两个未受信项目证书 LanScope/WHM）；无法在无 CA/身份验证/付款的情况下凭空取得公开受信证书。已完成所有可由代码侧完成的部分：
+   - 新增 [`packaging/CERTIFICATES.md`](packaging/CERTIFICATES.md)：拿到 PFX/指纹后的重建、验证、未测项、CI secrets 建议与自签路径说明。
+   - 修复 `packaging/sign_dist.ps1` 的 signtool 参数重复 `/fd sha256`。
+   - 实测 `-Pfx` 的 PowerShell fallback 路径：用一次性密码保护 PFX（由开发证书临时导出，签完即删）签 `NetOps.exe` 副本 → `Status=Valid`、signer 正确、exit 0；`build_dist.ps1` 传 `-SignPfx`/其它指纹时自动不复制 `dev-signing/`（`$includeDevSigning=false`），需 `-IncludeDevSigning` 才带。
+   - 未测：真实 CA 证书、signtool.exe 真实路径（本机无 Windows SDK/signtool；参数已对照文档修正）、SMARTSCREEN 真实信誉。**待用户提供商业/组织证书（PFX+密码或证书指纹/HSM）后重建即可，预计 5 分钟。**
+3. **当前剩余**：① 真机 SSH/SNMP/多厂家配置（用户要求最后）；② 对外受信商业证书（需采购/申请，代码侧已就绪）；③ 真实鼠标点击级 GUI 复验（Tk+CUA 限制；引导向导自动弹出/截图/关闭到托盘/托盘恢复退出已实测）。托管 CI 已不再是剩余项。
+
+本轮新增/改动文件：`packaging/CERTIFICATES.md`（新）、`packaging/sign_dist.ps1`（去重复 /fd）、`HANDOVER.md`、`netops/README.md`；tag `v0.1.0` 重新指向最终提交并强制推送。
 
 
 
