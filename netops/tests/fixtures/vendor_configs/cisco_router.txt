@@ -1,0 +1,20 @@
+!
+version 15.4
+!
+hostname R-EDGE-01
+!
+interface GigabitEthernet0/0
+ description to-ISP
+ ip address 203.0.113.2 255.255.255.252
+ no shutdown
+!
+interface GigabitEthernet0/1
+ description to-LAN
+ ip address 192.168.50.1 255.255.255.0
+ no shutdown
+!
+ip route 0.0.0.0 0.0.0.0 203.0.113.1
+!
+router ospf 1
+ network 192.168.50.0 0.0.0.255 area 0
+!

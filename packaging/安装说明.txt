@@ -1,0 +1,38 @@
+﻿NetOps 网络诊断助手 —— 安装说明
+================================
+
+一、系统要求
+  · Windows 10 / Windows 11（64 位，x64）。
+  · 无需安装 Python，无需联网即可使用；只有“实时抓包”需要另行安装 Npcap 驱动（见第四节）。
+
+二、安装方式（按当前用户安装，无需管理员权限）
+  1. 双击 NetOps-Setup.exe，按向导提示完成安装（安装包未做数字签名，见第三节）。
+  2. 默认安装目录：%LOCALAPPDATA%\Programs\NetOps
+     （即 C:\Users\<用户名>\AppData\Local\Programs\NetOps），可在向导中改到其它目录。
+  3. 默认创建开始菜单快捷方式；桌面快捷方式请在“附加任务”中勾选（默认不勾选）。
+  4. 静默安装（适合批量部署）：
+       NetOps-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="D:\Apps\NetOps" /MERGETASKS="!startmenuicon,!desktopicon"
+     上面 /MERGETASKS 表示不创建任何快捷方式；如需开始菜单快捷方式，去掉该参数（桌面快捷方式默认不创建）。
+     （注：本安装包禁用了“开始菜单文件夹”向导页，/NOICONS 不会跳过快捷方式，请用 /MERGETASKS 控制。）
+     卸载：运行安装目录下的 unins000.exe 并加 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART。
+
+三、SmartScreen 与杀毒软件提示
+  · 本安装包和程序目前未做数字签名，Windows SmartScreen 首次运行时可能提示“Windows 已保护你的电脑”。
+    请点击“更多信息 → 仍要运行”；若被拦截，请先确认文件来源可信（可核对 SHA-256）。
+  · 防火墙/杀毒软件若询问是否允许联网，可拒绝：程序只做本机网络探测、离线配置解析与抓包文件分析，
+    不会上传任何数据（体检时仅按设置主动探测目标地址）。
+
+四、关于 Npcap（不随本安装包附带）
+  · “实时抓包”功能需要 Npcap 驱动：https://npcap.com/#download
+  · 按 Nmap 的 OEM 许可要求，本安装包不附带 Npcap 安装程序；请到官网免费下载并自行安装
+    （安装 Npcap 需要管理员权限，可勾选“Install Npcap in WinPcap API-compatible Mode”）。
+  · 未安装 Npcap 时，一键体检、配置分析、离线 pcap/pcapng 分析、历史记录等功能仍可正常使用，
+    只有“实时抓包”不可用。
+
+五、数据位置与卸载
+  · 历史记录/报告/抓包文件/备份/诊断包在安装目录下的 netops\logs\；
+    设置保存在 netops\config.json；设备清单为 netops\inventory.json（示例见同目录 .example.json）。
+  · 卸载：在“设置 → 应用”中找到“NetOps 网络诊断助手”，或运行安装目录下的 unins000.exe，
+    也可使用开始菜单中的“卸载 NetOps 网络诊断助手”。卸载前请先退出正在运行的 NetOps。
+  · 卸载默认保留 netops\logs\、netops\config.json、netops\inventory.json 等用户数据，
+    方便重装/升级后继续使用；如不再需要，请在卸载后手动删除安装目录。

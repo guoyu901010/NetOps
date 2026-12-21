@@ -1,0 +1,20 @@
+{
+  "probe": {
+    "dns_domains": ["www.baidu.com", "example.com", "github.com", "www.zhihu.com"],
+    "tcp_targets": [
+      { "host": "223.5.5.5", "port": 443 },
+      { "host": "www.baidu.com", "port": 443 }
+    ],
+    "https_urls": ["https://www.baidu.com"],
+    "gateway_timeout_ms": 1000,
+    "step_timeout_s": 10
+  },
+  "proxy": { "local_ports": [7890] },
+  "device": { "ssh_timeout_s": 12 },
+  "capture": { "iface": null, "filter": "", "count": 1000, "timeout": 15, "snaplen": 256 },
+  "paths": {
+    "action_codes": "netops/action_codes.json",
+    "inventory": "netops/inventory.json",
+    "logs_dir": "netops/logs"
+  }
+}

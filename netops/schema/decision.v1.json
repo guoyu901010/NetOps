@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "netops/schema/decision.v1.json",
+  "title": "NetOps decision v1",
+  "type": "object",
+  "required": ["diagnosis", "confidence", "evidence", "advice", "action", "action_params", "rollback_plan", "requires_approval"],
+  "properties": {
+    "diagnosis": {
+      "enum": [
+        "正常",
+        "DNS 解析失败",
+        "代理配置漂移",
+        "单接口链路抖动",
+        "路由不可达",
+        "上游不可达",
+        "设备端口 Down",
+        "VLAN/Trunk 配置不一致",
+        "STP 配置风险",
+        "接口错包/丢包",
+        "路由配置缺失",
+        "配置漂移",
+        "设备管理面不可达",
+        "TCP 握手无响应",
+        "连接被重置",
+        "TLS 握手失败",
+        "二层网关不可达",
+        "链路质量差（丢包/重传）",
+        "未知"
+      ]
+    },
+    "confidence": { "enum": ["high", "medium", "low"] },
+    "evidence": { "type": "array", "items": { "type": "string" } },
+    "advice": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "面向人的处理建议步骤（只读建议，不会自动执行）"
+    },
+    "action": {
+      "type": ["string", "null"],
+      "description": "来自用户动作码表的动作码，或升级标记 ESCALATE；正常且表未定义时为 null"
+    },
+    "action_params": { "type": "object" },
+    "rollback_plan": { "type": "string" },
+    "requires_approval": { "const": true }
+  }
+}

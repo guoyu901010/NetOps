@@ -1,0 +1,17 @@
+# NetOps developer / CI dependencies (Windows + Python 3.13).
+# Targets: Python 3.13.14, scapy 2.8.0, coverage 7.17.3, pywin32 312, PyYAML 6.0.3.
+# Install with: python -m pip install -r requirements-dev.txt
+#
+# - scapy: required runtime dependency (packet capture / pcap analysis).
+# - coverage: unit-test coverage measurement (scripts/coverage.ps1, threshold 75%).
+# - pywin32: optional runtime Windows integration (system tray, Npcap file version); exercised by tests.
+# - PyYAML: parses .github/workflows/ci.yml in netops/tests/test_engineering_assets.py.
+#
+# Optional packaging tools are intentionally NOT required for unit CI:
+# see requirements-build.txt for PyInstaller/Pillow pins used by build_dist.ps1.
+# Inno Setup 6 (native ISCC.exe) is required only for packaging/build_installer.ps1.
+# Pillow is also used by icon tooling, not by the headless unit suite.
+scapy==2.8.0
+coverage==7.17.3
+pywin32==312
+PyYAML==6.0.3

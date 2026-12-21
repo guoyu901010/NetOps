@@ -1,0 +1,241 @@
+{
+  "_comment": "动作码表草稿（未启用）。确认后复制/重命名为 netops/action_codes.json 才会生效。所有动作均需人工确认，本程序不执行任何变更。",
+  "version": 1,
+  "codes": {
+    "ACT_NOOP": {
+      "category": "正常",
+      "description": "网络正常，无需处置",
+      "params_schema": { "type": "object", "properties": {} },
+      "default_params": {},
+      "rollback": "无（未执行任何变更）",
+      "requires_approval": true
+    },
+    "ACT_DNS_REPAIR": {
+      "category": "DNS 解析失败",
+      "description": "清理 DNS 缓存并核对/恢复 DNS 服务器地址（必要时改用可用 DNS）",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "domains": { "type": "array", "items": { "type": "string" } },
+          "dns_servers": { "type": "object" },
+          "rcodes": { "type": "object" },
+          "timeouts": { "type": "integer" }
+        }
+      },
+      "default_params": {},
+      "rollback": "恢复操作前的 DNS 服务器设置（备份值或改回自动获取）",
+      "requires_approval": true
+    },
+    "ACT_PROXY_FIX": {
+      "category": "代理配置漂移",
+      "description": "关闭指向失效端口的系统代理/环境变量，或从备份恢复上次可用的代理配置",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "proxy_server": { "type": ["string", "null"] },
+          "env": { "type": "object" }
+        }
+      },
+      "default_params": {},
+      "rollback": "恢复操作前的系统代理设置与代理环境变量备份",
+      "requires_approval": true
+    },
+    "ACT_LINK_FAILOVER": {
+      "category": "单接口链路抖动",
+      "description": "检查物理连接与网卡状态，重启抖动网卡；存在备用链路时切换",
+      "params_schema": {
+        "type": "object",
+        "properties": { "interfaces": { "type": "array", "items": { "type": "string" } } }
+      },
+      "default_params": {},
+      "rollback": "恢复原网卡启用状态与链路优先级",
+      "requires_approval": true
+    },
+    "ACT_ROUTE_FIX": {
+      "category": "路由不可达",
+      "description": "检查默认网关与路由表，恢复正确网关地址或重新获取网络配置",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "gateway": { "type": ["string", "null"] },
+          "routes": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "default_params": {},
+      "rollback": "恢复操作前的网关/路由配置备份",
+      "requires_approval": true
+    },
+    "ACT_UPSTREAM_ESCALATE": {
+      "category": "上游不可达",
+      "description": "本机链路/地址/路由/网关/DNS 均正常，需向运营商或上游网络方上报排查",
+      "params_schema": {
+        "type": "object",
+        "properties": { "targets": { "type": "array", "items": { "type": "string" } } }
+      },
+      "default_params": {},
+      "rollback": "无（仅上报，未做本地变更）",
+      "requires_approval": true
+    },
+    "ACT_PORT_RECOVER": {
+      "category": "设备端口 Down",
+      "description": "检查线缆/光模块，确认端口未被管理关闭后在设备上启用端口或更换端口",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "device": { "type": ["string", "null"] },
+          "interfaces": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "default_params": {},
+      "rollback": "恢复端口操作前的配置（必要时重新 shutdown）",
+      "requires_approval": true
+    },
+    "ACT_VLAN_TRUNK_FIX": {
+      "category": "VLAN/Trunk 配置不一致",
+      "description": "按基线配置修正 Trunk 口的 pvid 与 allow-pass VLAN 列表",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "device": { "type": ["string", "null"] },
+          "interfaces": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "default_params": {},
+      "rollback": "从变更前的设备配置备份恢复端口配置",
+      "requires_approval": true
+    },
+    "ACT_STP_ENABLE": {
+      "category": "STP 配置风险",
+      "description": "确认拓扑后，在相关端口恢复 STP（或留存拓扑无环说明后保留现状）",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "device": { "type": ["string", "null"] },
+          "interfaces": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "default_params": {},
+      "rollback": "恢复操作前的 stp disable 配置",
+      "requires_approval": true
+    },
+    "ACT_PORT_DIAG": {
+      "category": "接口错包/丢包",
+      "description": "检查光功率、线缆、双工与端口错包计数，必要时更换线缆或端口",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "device": { "type": ["string", "null"] },
+          "interfaces": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "default_params": {},
+      "rollback": "无需配置回滚（物理排查）",
+      "requires_approval": true
+    },
+    "ACT_DEVICE_CHECK": {
+      "category": "设备管理面不可达",
+      "description": "检查设备在线状态、管理地址、SSH 通道与跳板机可达性",
+      "params_schema": {
+        "type": "object",
+        "properties": { "device": { "type": ["string", "null"] } }
+      },
+      "default_params": {},
+      "rollback": "无（仅排查）",
+      "requires_approval": true
+    },
+    "ACT_ROUTE_CONFIG_CHECK": {
+      "category": "路由配置缺失",
+      "description": "核对三层设备（路由器/三层交换机）的默认路由、动态路由协议与下一跳配置",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "device": { "type": ["string", "null"] },
+          "l3_interfaces": { "type": "integer" }
+        }
+      },
+      "default_params": {},
+      "rollback": "恢复操作前的路由配置备份",
+      "requires_approval": true
+    },
+    "ACT_CONFIG_DRIFT": {
+      "category": "配置漂移",
+      "description": "按规划基线核对并修正设备配置差异（link-type/pvid/allow-pass/STP 等）",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "device": { "type": ["string", "null"] },
+          "interfaces": { "type": "array", "items": { "type": "string" } },
+          "diffs": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "default_params": {},
+      "rollback": "从变更前的设备配置备份恢复",
+      "requires_approval": true
+    },
+    "ACT_TCP_TRACE": {
+      "category": "TCP 握手无响应",
+      "description": "对目标做路由追踪与端口探测，确认对端服务是否监听及沿途防火墙策略",
+      "params_schema": {
+        "type": "object",
+        "properties": { "flows": { "type": "array", "items": { "type": "string" } } }
+      },
+      "default_params": {},
+      "rollback": "无（仅探测，未做本地变更）",
+      "requires_approval": true
+    },
+    "ACT_TCP_RST_CHECK": {
+      "category": "连接被重置",
+      "description": "检查中间防火墙/安全设备策略及对端服务日志，确认 RST 来源",
+      "params_schema": {
+        "type": "object",
+        "properties": { "flows": { "type": "array", "items": { "type": "string" } } }
+      },
+      "default_params": {},
+      "rollback": "无（仅排查）",
+      "requires_approval": true
+    },
+    "ACT_TLS_CHECK": {
+      "category": "TLS 握手失败",
+      "description": "核对证书、SNI、系统时间与 TLS 版本，检查中间设备是否干扰握手",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "sni": { "type": "array", "items": { "type": "string" } },
+          "flows": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "default_params": {},
+      "rollback": "无（仅排查）",
+      "requires_approval": true
+    },
+    "ACT_GATEWAY_ARP_FIX": {
+      "category": "二层网关不可达",
+      "description": "检查接入交换机 VLAN/端口、网线及网关设备状态，确认网关 MAC 能否解析",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "unanswered": { "type": "array", "items": { "type": "string" } },
+          "conflicts": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "default_params": {},
+      "rollback": "恢复端口/VLAN 变更前的设备配置备份",
+      "requires_approval": true
+    },
+    "ACT_LINK_QUALITY_CHECK": {
+      "category": "链路质量差（丢包/重传）",
+      "description": "检查无线信号、网线、光模块与端口错包，必要时切换链路或更换介质",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "retrans": { "type": "integer" },
+          "dup_ack": { "type": "integer" },
+          "zero_window": { "type": "integer" }
+        }
+      },
+      "default_params": {},
+      "rollback": "恢复原链路配置",
+      "requires_approval": true
+    }
+  }
+}

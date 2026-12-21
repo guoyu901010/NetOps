@@ -1,0 +1,7 @@
+{
+  "schema": "netops.device-evidence.v1",
+  "meta": {
+    "device": "X"
+  },
+  "interfaces": null
+}

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "codes": {
+    "T_DNS_FIX": {
+      "category": "DNS 解析失败",
+      "description": "test mapping for DNS",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "domains": {
+            "type": "array"
+          }
+        }
+      },
+      "default_params": {
+        "mode": "test"
+      },
+      "rollback": "restore dns config",
+      "requires_approval": true
+    },
+    "T_PROXY_FIX": {
+      "category": "代理配置漂移",
+      "description": "test mapping for proxy drift",
+      "params_schema": {
+        "type": "object",
+        "properties": {}
+      },
+      "default_params": {},
+      "rollback": "restore proxy config",
+      "requires_approval": true
+    }
+  }
+}

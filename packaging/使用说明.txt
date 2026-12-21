@@ -1,0 +1,86 @@
+NetOps 网络诊断助手 —— 使用说明
+================================
+
+一、安装与启动
+  方式 A（推荐）：双击 NetOps-Setup.exe 运行安装器（Inno Setup，按当前用户安装，无需管理员权限）。
+      默认安装到 %LOCALAPPDATA%\Programs\NetOps；创建开始菜单快捷方式，可选桌面快捷方式；
+      卸载用开始菜单“卸载 NetOps 网络诊断助手”或“设置 → 应用”；卸载默认保留 netops\logs 等用户数据。
+  方式 B（便携）：把整个 NetOps 文件夹复制到任意 Windows 10/11（64 位）电脑任意目录（建议纯英文路径，如 D:\NetOps），
+      双击 NetOps.exe 打开；不需要安装 Python，不联网也能用（主动探测目标除外）。
+  1. 首次启动会打开「首次使用向导」：环境检查（Npcap、日志目录、配置、设备清单、管理员权限）、只读安全说明与快捷入口。
+      之后可在“设置”页顶部点“重新打开首次使用向导”；抓包页有“Npcap 安装指引”按钮（下载入口 + 重新检测）。
+  2. 系统托盘：程序启动后驻留托盘；关闭窗口默认最小化到托盘，右键托盘图标可“打开主界面 / 退出 NetOps”；
+      设置页也有“退出程序”按钮。
+  3. 首次运行若出现防火墙/杀毒提示，选择“允许/信任”（程序不联网，只做本机网络探测）。
+  4. 程序未做数字签名（无商业证书）；首次运行若被 Windows SmartScreen 拦截，点“更多信息 → 仍要运行”。
+
+二、功能一览
+  · 一键体检：检查本机网卡、网关、DNS、系统代理、外网连通性；可同时勾选“交换机/路由器配置”和“抓包文件”。
+      支持“定时体检”：勾选后每隔 N 分钟自动检查，发现异常可弹窗提醒（设置保存在 netops\config.json）。
+  · 本机网络：表格显示每项检查结果（正常/异常）。
+  · 交换机 / 路由器：可一次选多个配置文件批量分析，自动识别厂家：
+      华为 VRP、H3C Comware、思科 IOS/IOS-XE、锐捷 RGOS、中兴 ZXROS、Juniper Junos（set 与块状格式）。
+      单文件分析会显示：配置总结（一句话结论）、配置概况（VLAN 列表、接口构成、端口角色、STP、路由）、
+      发现的问题清单（错误/警告/提示逐条列出具体端口和原因；无问题显示“未发现问题”）。
+      单文件分析还会显示「合规检查」：Telnet、SNMP 明文团体名、HTTP 明文管理、明文口令、口令策略、
+      默认 VLAN 1 管理地址、Trunk 放通范围过大、BPDU 防护缺失等，每项含说明、建议和仅文本的建议命令
+      （程序不会自动向设备下发任何命令，需人工核对后执行）。
+      批量分析时选中任意一行，也会显示该设备的配置总结、问题清单与合规检查。
+      可选“规划基线”（可以是单个文件或目录），与当前配置比对出「配置漂移」（pvid / allow-pass / STP 等不一致）；
+      目录内多份基线会按设备名/厂家自动匹配，接口名支持 GigabitEthernet / GE / Gi 等写法归一化。
+      设备页新增「在线采集全部设备」按钮：读取 netops\inventory.json，按设备并发（默认 4 台）只读 SSH 或 SNMP 采集，
+      单台失败不会中断其它设备；结果复用批量表格（诊断/可信度/动作码/问题/合规）。
+      SNMP 为无第三方依赖的只读 v1/v2c 补充：inventory 条目设 "protocol": "snmp" 和 "snmp_community" 即可（只读 GET/GETNEXT，不保存团体名）。
+  · 巡检趋势：历史记录页顶部显示「巡检趋势」一行（近 7 天数量/异常率、与上期对比、主要问题）；
+      命令行可用  netops trend --days 7  查看明细（按本地日历日汇总 logs\incidents）。
+  · 抓包分析：分析已有 .pcap/.pcapng 文件，或选网卡实时抓包后自动分析。
+      抓包可随时点“停止抓包”；过滤条件写错会提前提示；异常发现会标出触发帧号和时间（帧 #N · 时间 ...）；
+      还会显示“质量指标”：DNS 响应耗时（平均/P95/最大）、TCP 建连 RTT、慢流 Top。
+      点击异常卡片可定位并打开对应会话；双击会话行可看端点、DNS 记录（含 IPv6 AAAA）和相关异常。
+      TLS 握手失败会标出原因（alert 名称/编号、TCP RST、ClientHello 后无 ServerHello）。
+  · 历史记录与修复闭环：每次诊断自动保存；可标记“已处理 / 已忽略”、添加备注、导出 HTML 报告；自动清理过旧记录。
+      选中记录后还可：“一键复测”（重新采集并对比前后结论）、“撤销上次执行”（按备份恢复系统代理设置）、
+      “导出诊断包(ZIP)”（报告 + 证据 JSON + 抓包附件 + 备份 + 审计片段，可直接发给同事）、“复制摘要”。
+      详情中会显示执行时间线（执行 / 回滚）和复测记录。
+  · 设置：可直接编辑动作码表（保存前校验格式，旧文件自动备份 .bak）和探测目标（DNS/TCP/HTTPS 地址）。
+
+三、关于“实时抓包”与 Npcap（重要：不随包分发）
+  · 实时抓包需要另外安装 Npcap 驱动（官方免费下载：https://npcap.com/#download）。
+    本安装包与便携包均不附带 Npcap：Npcap 的再分发需要 Nmap Software LLC 的 OEM/商业许可，故本程序只做检测与官方下载引导。
+  · 首次使用向导、“设置”页环境检查、抓包页“Npcap 安装指引”会显示是否已安装及版本，并可打开官方下载页 / 重新检测。
+  · 安装 Npcap 通常需要管理员权限，勾选 WinPcap API-compatible Mode 可兼容旧工具；安装后到抓包页点“刷新网卡”。
+  · 没装 Npcap 时：离线抓包分析、配置分析、SSH/SNMP 采集、体检等其它功能仍然正常，只有实时抓包不可用。
+  · 抓包期间请刷新网页或访问目标服务以产生流量；想分析某个服务器，把它的 IP 或 IP:端口 填入“目标过滤”（IPv6 写成 [地址]:端口）。
+  · 如果提示需要管理员权限，请右键 NetOps.exe 选择“以管理员身份运行”。
+
+四、动作码与“确认执行”
+  · netops\action_codes.json 决定“诊断出某类故障时给出什么动作码、参数和回滚方式”，自带默认表，可在界面“设置”页编辑。
+  · 程序默认全程只读，不会自动修改任何设置。
+  · 只有少数安全的【本机】动作支持一键执行：ACT_NOOP（无需处置）、ACT_DNS_REPAIR（清理 DNS 缓存并复验）、
+      ACT_PROXY_FIX（备份后关闭系统代理/清理代理环境变量，失败自动恢复；完成后会通知系统刷新设置，已打开的程序可能仍需重启）。
+      卡片底部出现“✔ 确认执行此动作”按钮并再次确认后才会执行；执行后自动验证，失败自动回滚，结果记入该条历史。
+      执行结果会进入该记录的执行时间线；在「历史记录」页可点「撤销上次执行」按备份恢复（会先确认）。
+  · 其它动作码（设备配置、抓包排查等）只是建议，请按“处理建议”人工处理。
+
+五、离线可用性
+  · 程序不联网、不上传任何数据。除“体检时主动探测目标地址”外，全部在本机完成。
+  · 纯内网/隔离网里，可在界面“设置”页把探测目标改成内网地址，或编辑 netops\config.json。
+
+六、命令行 NetOpsCLI.exe（可选，供批处理/自动化）
+  · 安装包/便携包同目录附带 NetOpsCLI.exe（控制台版），参数与开发环境 `python -m netops` 相同：
+      NetOpsCLI.exe --help
+      NetOpsCLI.exe doctor --out doctor.json
+      NetOpsCLI.exe trend --days 7 --out trend.json
+      NetOpsCLI.exe batch 配置1.txt 配置2.txt --out batch.json
+      NetOpsCLI.exe analyze-pcap 抓包.pcapng --out evidence.json
+      NetOpsCLI.exe online-batch --workers 4 --out online-batch.json
+      NetOpsCLI.exe bundle <记录ID>、retest <记录ID>、report <记录ID> 等
+  · 默认读取程序目录下 netops\config.json / inventory.json，action_codes.json 等在 netops\ 下；
+      输出建议加 --out（UTF-8 JSON），避免旧版 cmd 代码页导致中文/勾号显示为 ?。
+  · 命令行同样全程只读；apply 需显式 --confirm。
+
+七、自检与排障
+  · 怀疑程序损坏：在程序目录打开命令行运行  NetOps.exe --selftest
+    会生成 selftest-report.json（各项是否通过）和 selftest-trace.txt。
+  · 双击没反应：查看程序目录下有没有 netops-crash.log，把它发给维护人。
+  · 常见位置：历史记录与抓包文件在 netops\logs\，报告在 netops\logs\reports\，执行备份在 netops\logs\backups\，诊断包在 netops\logs\bundles\。

@@ -1,0 +1,121 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "netops/schema/evidence.v2.json",
+  "title": "NetOps endpoint evidence v2",
+  "type": "object",
+  "required": ["schema", "meta", "link", "network", "proxy", "app"],
+  "properties": {
+    "schema": { "const": "netops.evidence.v2" },
+    "meta": {
+      "type": "object",
+      "required": ["ts", "mutated"],
+      "properties": {
+        "host": { "type": "string" },
+        "ts": { "type": "string" },
+        "duration_ms": { "type": "integer" },
+        "mutated": { "const": false }
+      }
+    },
+    "errors": { "type": "array", "items": { "type": "object" } },
+    "link": {
+      "type": "object",
+      "properties": {
+        "adapters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "status", "up"],
+            "properties": {
+              "name": { "type": "string" },
+              "status": { "type": "string" },
+              "up": { "type": "boolean" },
+              "is_virtual": { "type": "boolean" },
+              "is_wireless": { "type": "boolean" }
+            }
+          }
+        },
+        "updown_events_24h": { "type": "integer" }
+      }
+    },
+    "network": {
+      "type": "object",
+      "properties": {
+        "default_routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nexthop": { "type": "string" },
+              "interface": { "type": "string" },
+              "metric": { "type": "integer" }
+            }
+          }
+        },
+        "gateway": {
+          "type": "object",
+          "properties": { "ip": { "type": ["string", "null"] }, "ping": { "type": "boolean" } }
+        },
+        "dns": {
+          "type": "object",
+          "properties": {
+            "servers": { "type": "object" },
+            "queries": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "ok": { "type": "boolean" },
+                  "ips": { "type": "array", "items": { "type": "string" } },
+                  "error": { "type": ["string", "null"] }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "proxy": {
+      "type": "object",
+      "properties": {
+        "env": { "type": "object" },
+        "wininet": {
+          "type": "object",
+          "properties": {
+            "enable": { "type": "integer" },
+            "server": { "type": ["string", "null"] }
+          }
+        },
+        "winhttp": { "type": "object" },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "port": { "type": "integer" },
+              "listen": { "type": "boolean" },
+              "owner": { "type": ["string", "null"] },
+              "pid": { "type": ["integer", "null"] }
+            }
+          }
+        }
+      }
+    },
+    "app": {
+      "type": "object",
+      "properties": {
+        "tcp": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "host": { "type": "string" },
+              "port": { "type": "integer" },
+              "ok": { "type": "boolean" }
+            }
+          }
+        },
+        "https": { "type": "array", "items": { "type": "object" } }
+      }
+    }
+  }
+}

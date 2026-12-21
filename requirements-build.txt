@@ -1,0 +1,10 @@
+# NetOps release/build dependencies (Windows + Python 3.13).
+# Install with: python -m pip install -r requirements-build.txt
+# Includes unit/CI dev deps plus PyInstaller/Pillow used by build_dist.ps1.
+#
+# Native prerequisite (not pip-installable): Inno Setup 6.7.3 (ISCC.exe)
+#   https://jrsoftware.org/isdl.php  -- required only for dist/NetOps-Setup.exe.
+#   Override the location with packaging/build_installer.ps1 -Iscc <path>.
+-r requirements-dev.txt
+pyinstaller==6.22.3
+pillow==12.3.0

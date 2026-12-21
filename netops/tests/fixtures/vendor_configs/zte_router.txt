@@ -1,0 +1,18 @@
+!
+version V3.00.20
+!
+hostname ZXR10-R01
+!
+interface gei_0/0/0
+ description to-ISP
+ ip address 203.0.113.2 255.255.255.252
+ no shutdown
+!
+interface gei_0/0/1
+ ip address 192.168.70.1 255.255.255.0
+!
+ip route 0.0.0.0 0.0.0.0 203.0.113.1
+!
+router ospf 1
+ network 192.168.70.0 0.0.0.255 area 0
+!

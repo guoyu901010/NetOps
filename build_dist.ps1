@@ -1,0 +1,102 @@
+param(
+    [string]$SignPfx = '',
+    [string]$SignPfxPassword = '',
+    [string]$SignThumbprint = '',
+    [string]$TimestampUrl = 'http://timestamp.digicert.com',
+    [switch]$SkipInstaller
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+function Invoke-Sign([string[]]$paths) {
+    if (-not $SignPfx -and -not $SignThumbprint) { return }
+    $sign = Join-Path $root 'packaging\sign_dist.ps1'
+    if (-not (Test-Path $sign)) { throw 'packaging\sign_dist.ps1 not found' }
+    Write-Host '[sign] Signing with supplied certificate ...'
+    & $sign -Pfx $SignPfx -PfxPassword $SignPfxPassword -Thumbprint $SignThumbprint -TimestampUrl $TimestampUrl -Files $paths
+    if ($LASTEXITCODE -ne 0) { throw 'code signing failed' }
+}
+$py = 'C:\Users\guoyu\AppData\Local\Programs\Python\Python313\python.exe'
+if (-not (Test-Path $py)) { $py = 'python' }
+Set-Location $root
+
+# Single source of truth for the release version: netops/__init__.py::__version__.
+$version = (& $py -c 'import netops; print(netops.__version__)').Trim()
+if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "Could not read a x.y.z version from netops.__version__ (got '$version')" }
+$version4 = "$version.0"
+Write-Host "Release version: $version"
+
+Write-Host '[1/5] Running tests ...'
+& $py -m unittest discover -s netops\tests -t . 2>&1 | Select-Object -Last 3
+if ($LASTEXITCODE -ne 0) { throw 'tests failed' }
+
+Write-Host '[2/5] Building with PyInstaller ...'
+$iconArgs = @(); if (Test-Path "$root\packaging\netops.ico") { $iconArgs = @('--icon', "$root\packaging\netops.ico", '--add-data', "$root\packaging\netops.ico;netops") }
+$versionArgs = @()
+$viTemplate = Join-Path $root 'packaging\version_info.txt'
+if (Test-Path $viTemplate) {
+    $tuple = "$($version.Split('.')[0]), $($version.Split('.')[1]), $($version.Split('.')[2]), 0"
+    $viText = (Get-Content -LiteralPath $viTemplate -Raw -Encoding UTF8).Replace('@VERSION_TUPLE@', $tuple).Replace('@VERSION4@', $version4).Replace('@VERSION@', $version)
+    New-Item -ItemType Directory -Force -Path "$root\build" | Out-Null
+    $viPath = "$root\build\version_info.txt"
+    Set-Content -LiteralPath $viPath -Value $viText -Encoding UTF8
+    $versionArgs = @('--version-file', $viPath)
+}
+& $py -m PyInstaller --noconfirm --clean --windowed --name NetOps --onedir --distpath "$root\dist" --workpath "$root\build\pyinstaller" --collect-all scapy --add-data "$root\netops\scripts;netops\scripts" --add-data "$root\netops\action_codes.json;netops" --add-data "$root\netops\action_codes.example.json;netops" --add-data "$root\netops\config.example.json;netops" --add-data "$root\netops\schema;netops\schema" @iconArgs @versionArgs --hidden-import netops.gui.app "$root\netops_gui_entry.py" 2>&1 | Select-Object -Last 1
+if ($LASTEXITCODE -ne 0) { throw 'pyinstaller failed' }
+
+Write-Host '[3/5] Copying user-editable files ...'
+New-Item -ItemType Directory -Force -Path "$root\dist\NetOps\netops" | Out-Null
+Copy-Item "$root\netops\action_codes.json" "$root\dist\NetOps\netops\action_codes.json" -Force
+Copy-Item "$root\netops\action_codes.example.json" "$root\dist\NetOps\netops\action_codes.example.json" -Force
+Copy-Item "$root\netops\config.example.json" "$root\dist\NetOps\netops\config.example.json" -Force
+Copy-Item "$root\netops\inventory.example.json" "$root\dist\NetOps\netops\inventory.example.json" -Force
+if (Test-Path "$root\packaging\使用说明.txt") {
+    Copy-Item "$root\packaging\使用说明.txt" "$root\dist\NetOps\使用说明.txt" -Force
+}
+foreach ($f in 'selftest-report.json', 'selftest-trace.txt', 'argv-debug.txt') {
+    Remove-Item (Join-Path "$root\dist\NetOps" $f) -ErrorAction SilentlyContinue
+}
+Get-ChildItem "$root\dist\NetOps" -Directory | Where-Object { $_.Name -like 'tmp*' } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+Write-Host '[3b/5] Building + merging console CLI (NetOpsCLI.exe) ...'
+$cliScript = Join-Path $root 'packaging\build_cli.ps1'
+if (Test-Path $cliScript) {
+    & $cliScript -TargetDist "$root\dist\NetOps"
+    if ($LASTEXITCODE -ne 0) { throw 'CLI build/merge failed' }
+} else {
+    Write-Warning 'packaging\build_cli.ps1 not found - skipping console CLI build'
+}
+
+Invoke-Sign @("$root\dist\NetOps\NetOps.exe", "$root\dist\NetOps\NetOpsCLI.exe")
+
+Write-Host '[4/5] Zipping ...'
+$zip = "$root\dist\NetOps-v$version-win64.zip"
+Remove-Item $zip -ErrorAction SilentlyContinue
+Compress-Archive -Path "$root\dist\NetOps" -DestinationPath $zip -CompressionLevel Optimal
+Write-Host "Done: $zip"
+
+$setup = "$root\dist\NetOps-Setup.exe"
+if (-not $SkipInstaller) {
+    $instScript = Join-Path $root 'packaging\build_installer.ps1'
+    if (Test-Path $instScript) {
+        Write-Host '[5/5] Building Windows installer ...'
+        try {
+            & $instScript -AppVersion $version
+            if ($LASTEXITCODE -ne 0) { throw "build_installer exited $LASTEXITCODE" }
+            Invoke-Sign @($setup)
+        } catch {
+            Write-Warning "Installer build skipped/failed: $_"
+        }
+    } else {
+        Write-Host '[5/5] Installer script not present - skipping installer build'
+    }
+}
+
+$sums = @()
+foreach ($f in @($zip, $setup)) {
+    if (Test-Path -LiteralPath $f) { $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower(); $sums += "$h  $(Split-Path -Leaf $f)" }
+}
+if ($sums.Count -gt 0) { $sums | Set-Content -Path "$root\dist\SHA256SUMS.txt" -Encoding UTF8 }
+if (-not $SignPfx -and -not $SignThumbprint) { Write-Host '[sign] No certificate supplied - artifacts are unsigned (see packaging\sign_dist.ps1).' }
+Write-Host 'Done.'

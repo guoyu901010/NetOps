@@ -1,0 +1,118 @@
+{
+  "schema": "netops.evidence.v2",
+  "collector": "netops/scripts/collect_endpoint.ps1",
+  "meta": {
+    "host": "test-host",
+    "ts": "2026-12-19T21:00:00+08:00",
+    "duration_ms": 10,
+    "mutated": false
+  },
+  "errors": [],
+  "link": {
+    "adapters": [
+      {
+        "name": "WLAN",
+        "description": "Intel(R) Wireless-AC 9560",
+        "status": "Up",
+        "speed": "866.7 Mbps",
+        "up": true,
+        "is_wireless": true,
+        "is_virtual": false,
+        "ifindex": 16
+      },
+      {
+        "name": "Tailscale",
+        "description": "Tailscale Tunnel",
+        "status": "Up",
+        "speed": "100 Gbps",
+        "up": true,
+        "is_wireless": false,
+        "is_virtual": true,
+        "ifindex": 51
+      }
+    ],
+    "updown_events_24h": 0
+  },
+  "network": {
+    "default_routes": [],
+    "gateway": {
+      "ip": null,
+      "ping": false
+    },
+    "dns": {
+      "servers": {
+        "WLAN": [
+          "192.168.3.1"
+        ]
+      },
+      "queries": {
+        "www.baidu.com": {
+          "ok": false,
+          "ips": [],
+          "error": "timeout"
+        },
+        "example.com": {
+          "ok": false,
+          "ips": [],
+          "error": "timeout"
+        },
+        "github.com": {
+          "ok": false,
+          "ips": [],
+          "error": "timeout"
+        },
+        "www.zhihu.com": {
+          "ok": false,
+          "ips": [],
+          "error": "timeout"
+        }
+      }
+    }
+  },
+  "proxy": {
+    "env": {},
+    "wininet": {
+      "enable": 1,
+      "server": "127.0.0.1:7890",
+      "override_count": 1,
+      "autoconfig_url": null
+    },
+    "winhttp": {
+      "type": "direct",
+      "raw": "Direct access (no proxy server)."
+    },
+    "ports": [
+      {
+        "port": 7890,
+        "listen": true,
+        "owner": "FlClashCore",
+        "pid": 1234
+      }
+    ]
+  },
+  "app": {
+    "tcp": [
+      {
+        "host": "223.5.5.5",
+        "port": 443,
+        "ok": false
+      }
+    ],
+    "https": [
+      {
+        "url": "https://www.baidu.com",
+        "status": null,
+        "ok": false,
+        "error": "timeout",
+        "skipped": false
+      },
+      {
+        "url": "https://www.baidu.com",
+        "status": null,
+        "ok": false,
+        "error": "timeout"
+      }
+    ],
+    "proxy_url_used": "http://127.0.0.1:7890"
+  }
+}

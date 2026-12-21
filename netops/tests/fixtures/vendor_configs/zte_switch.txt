@@ -1,0 +1,27 @@
+!
+! ZTE ZXROS (ZXR10) configuration
+version V3.00.20
+!
+hostname ZXR10-SW01
+!
+vlan 10
+!
+vlan 20
+!
+interface gei_1/1
+ switchport mode trunk
+ switchport trunk native vlan 10
+ switchport trunk vlan 10,20,30
+!
+interface gei_1/2
+ switchport mode access
+ switchport access vlan 20
+!
+interface gei_1/3
+ switchport mode trunk
+ switchport trunk vlan 10,20
+ switchport trunk native vlan 99
+!
+interface vlan10
+ ip address 192.168.10.1 255.255.255.0
+!

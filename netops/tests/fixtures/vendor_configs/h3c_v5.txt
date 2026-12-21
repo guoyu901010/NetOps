@@ -1,0 +1,25 @@
+#
+ version 5.20, Release 2221P02
+#
+ sysname H3C-V5-SW01
+#
+ vlan 10
+  name office
+#
+ vlan 20
+  name guest
+#
+ interface Vlan-interface10
+  ip address 192.168.10.1 255.255.255.0
+#
+ interface GigabitEthernet1/0/1
+  port link-type trunk
+  port trunk permit vlan 10 20
+  port trunk pvid vlan 10
+#
+ interface GigabitEthernet1/0/2
+  port link-type trunk
+  port trunk permit vlan 10 20
+  port trunk pvid vlan 20
+  stp disable
+#
