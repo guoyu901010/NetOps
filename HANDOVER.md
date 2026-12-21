@@ -690,8 +690,8 @@ NetOps/
 - **GitHub 安全设置**：secret scanning / push protection / Dependabot security updates / vulnerability alerts / automated security fixes / private vulnerability reporting = enabled；non-provider patterns 与 validity checks 请求返回 disabled（计划/账号限制）。
 - **Dependabot**：新增配置后被自动创建 4 个 PR（pillow 13、cryptography 51、python-minor-patch 组、旧 pillow PR）；已关闭（说明 v0.2.0 发布工具链 pin 先不动）并删除 dependabot 分支；`dependabot.yml` 加入 pillow/cryptography major ignore 以免噪音。分组 minor/patch 每周仍会检查。
 - **历史清洗后状态**：`git log --all -S '旧设备名'`/旧内网 IP/真实哈希 搜索为空；baseline/spec 已从历史移除；工作树与 HEAD 干净。未 fork/未发现 clone；旧 commit 若仍被 GitHub 缓存可能短时存在（无法强制 GitHub 立即 GC）。
-- **tag / Release**：`v0.1.0` tag 已清洗并修复（当前指向 `d7fe669`，release 资产仍是旧 0.1.0 自签构建）；**`v0.2.0` tag 与 GitHub Release 尚未创建**，待用户确认后发布（仓库 release workflow 已就绪）。
-- 当前 HEAD（文档提交前）：`321ab6c`；最新变更见 git log。
+- **tag / Release**：`v0.1.0` tag 已清洗并修复（当前指向 `d7fe669`；2026-12-21 tag run [50814349764](https://github.com/guoyu901010/NetOps/actions/runs/50814349764) **success**；release 资产仍是旧 0.1.0 自签构建）；**`v0.2.0` tag 与 GitHub Release 尚未创建**，待用户确认后发布（仓库 release workflow 已就绪）。
+- **最终 main 验证**：commit `c1c487f` → run [50814556102](https://github.com/guoyu901010/NetOps/actions/runs/50814556102) **success**（两 job）；此前 `321ab6c` run 50813310134 success。当前 HEAD `c1c487f`；后续仅文档/whitespace 提交（同 run 内容以最新 run 为准）。
 
 ### 23.11 仍待人工确认 / 剩余
 1. **SignPath 申请**：仍需用户提供联系邮箱 + 同意 Terms/Code of Conduct；申请未提交。通过后接 SignPath 签名（发布者显示 SignPath Foundation），替换 dev 自签。
