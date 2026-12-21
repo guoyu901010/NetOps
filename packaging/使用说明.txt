@@ -87,9 +87,11 @@ NetOps 网络诊断助手 —— 使用说明
 
 八、数字签名说明（开发/内部试用）
   · 本包的 NetOps.exe、NetOpsCLI.exe、NetOps-Setup.exe 由自签证书 “NetOps Local Code Signing” 签名
-    （仅内部试用；默认不受 Windows 信任，首次运行仍可能提示“未知发布者”，SmartScreen 仍可能拦截）。
-  · 如需在本机信任：以当前用户运行 dev-signing\install-dev-cert.ps1（本包自带；仓库里是 scripts\install-dev-cert.ps1）。
-    Windows 会弹出安全确认，核对指纹后点“是”；也可手动把 dev-signing\NetOps-Local-CodeSigning.cer 导入
-    “受信任的根证书颁发机构”与“受信任的发布者”。信任后 Get-AuthenticodeSignature 状态应为 Valid；
-    撤销用 dev-signing\uninstall-dev-cert.ps1（仓库里是 scripts\uninstall-dev-cert.ps1）。
+    （SHA-1 E25017A579FB7737661E099569D6A648E5D4B66D；仅内部试用，不是公开受信任证书）。
+  · 在构建/验收机上已把该证书导入当前用户的“受信任的根证书颁发机构”与“受信任的发布者”，
+    这三个文件的 Authenticode 状态为 Valid；其它机器默认不受信任，首次运行仍可能提示“未知发布者”。
+  · 在其它机器信任：以当前用户运行 dev-signing\install-dev-cert.ps1（本包自带；仓库里是 scripts\install-dev-cert.ps1），
+    或手动把 dev-signing\NetOps-Local-CodeSigning.cer 导入上述两个证书存储；之后 Get-AuthenticodeSignature
+    状态应为 Valid；撤销用 dev-signing\uninstall-dev-cert.ps1（仓库里是 scripts\uninstall-dev-cert.ps1）。
   · 对外正式发布必须用受信任的商业/组织证书重建（build_dist.ps1 -SignPfx ...），不要把开发证书当作公开信任根。
+  · dev-signing\ 仅在自签开发证书构建时随包附带；使用商业证书构建时不会包含。

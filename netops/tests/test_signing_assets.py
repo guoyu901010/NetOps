@@ -48,7 +48,9 @@ class DevCodeSigningAssetTests(unittest.TestCase):
         self.assertIn("CN=NetOps Local Code Signing", text)
         self.assertIn("dev-signing", text)
         self.assertIn("[switch]$NoSign", text)
+        self.assertIn("[switch]$IncludeDevSigning", text)
         self.assertIn("usingDevCert", text)
+        self.assertIn("includeDevSigning", text)
         self.assertIn("NetOps-Local-CodeSigning.cer", text)
         self.assertIn("Invoke-Sign @(\"$root\\dist\\NetOps\\NetOps.exe\", \"$root\\dist\\NetOps\\NetOpsCLI.exe\")", text)
 
@@ -62,15 +64,18 @@ class DevCodeSigningAssetTests(unittest.TestCase):
         self.assertIn("NetOps Local Code Signing", guide)
 
 
-class HardwareSkipGuardTests(unittest.TestCase):
-    def test_live_tests_honor_skip_env(self):
+class HardwareIsolationTests(unittest.TestCase):
+    def test_live_tests_use_isolated_subprocesses(self):
         text = _read(LIVE_TESTS)
         self.assertIn("NETOPS_SKIP_LIVE_HW", text)
+        self.assertIn("subprocess.run(", text)
+        self.assertIn("DEVNULL", text)
+        self.assertIn("timeout=", text)
         self.assertGreaterEqual(text.count("@unittest.skipIf(SKIP_LIVE_HW"), 3)
 
-    def test_coverage_script_sets_skip_env(self):
+    def test_coverage_no_longer_skips_hardware_tests(self):
         text = _read(COVERAGE)
-        self.assertIn("NETOPS_SKIP_LIVE_HW = '1'", text)
+        self.assertNotIn("NETOPS_SKIP_LIVE_HW = '1'", text)
         self.assertIn("coverage', 'run', '-m', 'unittest'", text)
 
 

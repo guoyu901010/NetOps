@@ -17,6 +17,12 @@ from .audit import append_audit, new_incident_id, now_iso, write_incident
 from .config import PACKAGE_DIR, load_config, resolve_path
 
 
+# Glyphs that legacy Windows code pages (GBK/cp936) cannot encode; map them to
+# visually equivalent characters that the code page does support before the
+# final errors="replace" pass, so doctor checks read "√ 正常" instead of "? 正常".
+_CONSOLE_GLYPH_FALLBACK = {"✓": "√", "✔": "√", "✗": "×", "✘": "×"}
+
+
 def _print_json(obj: Any) -> None:
     text = json.dumps(obj, ensure_ascii=False, indent=2)
     try:
@@ -24,9 +30,12 @@ def _print_json(obj: Any) -> None:
     except UnicodeEncodeError:
         # Legacy Windows console code pages (e.g. GBK) cannot encode every
         # glyph (e.g. the ✓ in delivery checks): degrade just those characters
-        # instead of crashing the command.
+        # instead of crashing the command.  Files / --out stay full UTF-8.
         enc = getattr(sys.stdout, "encoding", None) or "utf-8"
-        print(text.encode(enc, errors="replace").decode(enc, errors="replace"))
+        safe_text = text
+        for bad, good in _CONSOLE_GLYPH_FALLBACK.items():
+            safe_text = safe_text.replace(bad, good)
+        print(safe_text.encode(enc, errors="replace").decode(enc, errors="replace"))
 
 
 def _load_json_file(path: str) -> Any:
