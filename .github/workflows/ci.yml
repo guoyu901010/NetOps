@@ -41,8 +41,11 @@ jobs:
       - name: Run CI pipeline (compile, JSON, tests, coverage, CLI smoke)
         run: pwsh -NoProfile -File scripts/ci.ps1
 
+      # Artifact storage is account-wide; a exhausted quota must not fail a green test run.
+      # Coverage is still printed to the job log by scripts/coverage.ps1.
       - name: Upload coverage XML
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: coverage-xml
@@ -51,6 +54,7 @@ jobs:
 
       - name: Upload coverage HTML
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: coverage-html
@@ -59,6 +63,7 @@ jobs:
 
       - name: Upload doctor report
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: doctor-report
