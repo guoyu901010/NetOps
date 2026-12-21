@@ -19,6 +19,8 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 
 ## 快速开始
 
+预构建（v0.1.0，自签开发证书，**内部评估用**）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>。
+
 环境：Windows 10/11 x64；源码运行需 Python 3.13；实时抓包需自行安装 [Npcap](https://npcap.com/#download)（**不随本程序分发**，再分发需 Nmap 的 OEM 许可）。
 
 ```powershell
