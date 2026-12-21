@@ -6,12 +6,18 @@ permissions are unavailable.
 from __future__ import annotations
 
 import inspect
+import os
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 
 from netops.capture import live
+
+# CI sets NETOPS_SKIP_LIVE_HW=1: on machines with Npcap, scapy's live sniff can
+# leave a NpcapHelper.exe child that inherits stdout and blocks pipe consumers
+# (seen as a hung `pwsh ... | Select-Object`).  Non-hardware unit checks still run.
+SKIP_LIVE_HW = os.environ.get("NETOPS_SKIP_LIVE_HW") == "1"
 
 
 class CaptureLiveTests(unittest.TestCase):
@@ -26,6 +32,7 @@ class CaptureLiveTests(unittest.TestCase):
         self.assertEqual(live.validate_filter(""), (True, ""))
         self.assertEqual(live.validate_filter("   "), (True, ""))
 
+    @unittest.skipIf(SKIP_LIVE_HW, "NETOPS_SKIP_LIVE_HW=1: hardware live sniff skipped (NpcapHelper pipe risk)")
     def test_validate_filter_accepts_valid_expression(self):
         try:
             import scapy.all  # noqa: F401
@@ -35,6 +42,7 @@ class CaptureLiveTests(unittest.TestCase):
         self.assertTrue(ok, err)
         self.assertEqual(err, "")
 
+    @unittest.skipIf(SKIP_LIVE_HW, "NETOPS_SKIP_LIVE_HW=1: hardware live sniff skipped (NpcapHelper pipe risk)")
     def test_validate_filter_rejects_bad_syntax(self):
         try:
             import scapy.all  # noqa: F401
@@ -47,6 +55,7 @@ class CaptureLiveTests(unittest.TestCase):
         self.assertTrue(err)
         self.assertIn("filter", err.lower())
 
+    @unittest.skipIf(SKIP_LIVE_HW, "NETOPS_SKIP_LIVE_HW=1: hardware live sniff skipped (NpcapHelper pipe risk)")
     def test_capture_with_preset_stop_event_returns_stopped(self):
         try:
             import scapy.all  # noqa: F401

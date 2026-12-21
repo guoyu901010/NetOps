@@ -3,10 +3,34 @@ param(
     [string]$SignPfxPassword = '',
     [string]$SignThumbprint = '',
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [switch]$NoSign
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+# If no commercial PFX/thumbprint was supplied, use the local dev signing certificate
+# (CN=NetOps Local Code Signing in CurrentUser\My) when present.  That cert is
+# self-signed: signatures are structurally valid but only become 'Valid' after the
+# certificate is explicitly trusted by the user (scripts\install-dev-cert.ps1).
+# Pass -SignPfx/-SignThumbprint to override, or -NoSign to force unsigned output.
+$usingDevCert = $false
+if (-not $NoSign -and -not $SignPfx -and -not $SignThumbprint) {
+    try {
+        $devCert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert -ErrorAction SilentlyContinue |
+            Where-Object { $_.Subject -eq 'CN=NetOps Local Code Signing' -and $_.HasPrivateKey } |
+            Sort-Object NotAfter -Descending | Select-Object -First 1
+        if ($devCert) {
+            $SignThumbprint = $devCert.Thumbprint
+            $usingDevCert = $true
+            Write-Host "[sign] Auto-detected local dev code-signing cert: CN=NetOps Local Code Signing (valid to $($devCert.NotAfter.ToString('yyyy-MM-dd')), thumb $($devCert.Thumbprint))"
+        }
+    } catch { Write-Warning "Dev certificate auto-detection skipped: $_" }
+}
+if ($usingDevCert -and $TimestampUrl) {
+    Write-Host '[sign] Self-signed dev cert: skipping RFC 3161 timestamp server (no public trust chain).'
+    $TimestampUrl = ''
+}
 
 function Invoke-Sign([string[]]$paths) {
     if (-not $SignPfx -and -not $SignThumbprint) { return }
@@ -53,6 +77,17 @@ Copy-Item "$root\netops\config.example.json" "$root\dist\NetOps\netops\config.ex
 Copy-Item "$root\netops\inventory.example.json" "$root\dist\NetOps\netops\inventory.example.json" -Force
 if (Test-Path "$root\packaging\使用说明.txt") {
     Copy-Item "$root\packaging\使用说明.txt" "$root\dist\NetOps\使用说明.txt" -Force
+}
+# Dev signing public cert + explanation, for internal users who want to trust the dev signature.
+if (Test-Path "$root\packaging\dev-signing\NetOps-Local-CodeSigning.cer") {
+    New-Item -ItemType Directory -Force -Path "$root\dist\NetOps\dev-signing" | Out-Null
+    Copy-Item "$root\packaging\dev-signing\NetOps-Local-CodeSigning.cer" "$root\dist\NetOps\dev-signing\" -Force
+    if (Test-Path "$root\packaging\dev-signing\README.txt") {
+        Copy-Item "$root\packaging\dev-signing\README.txt" "$root\dist\NetOps\dev-signing\README.txt" -Force
+    }
+    foreach ($helper in 'install-dev-cert.ps1', 'uninstall-dev-cert.ps1') {
+        if (Test-Path "$root\scripts\$helper") { Copy-Item "$root\scripts\$helper" "$root\dist\NetOps\dev-signing\$helper" -Force }
+    }
 }
 foreach ($f in 'selftest-report.json', 'selftest-trace.txt', 'argv-debug.txt') {
     Remove-Item (Join-Path "$root\dist\NetOps" $f) -ErrorAction SilentlyContinue

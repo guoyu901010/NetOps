@@ -1,7 +1,7 @@
 # NetOps 交接文档（HANDOVER）
 
-> 面向接手的下一个 AGENT / 维护者。最后更新：2026-12-21 14:40（Asia/Shanghai）
-> 当前状态：**全量测试 706 项通过（31 个测试文件，0 skip）；源代码覆盖率 80%（门槛 75%，11,011 语句 / 2,205 未覆盖）；打包版自检 8 项通过；`gui/app.py` 已拆分为 widgets + 6 个页面 mixin（603 行核心）；大 pcap 自动 raw 快速路径（100k 包 22.3s → 约 1.0s）；发行物 `dist\NetOps-v0.1.0-win64.zip` + `dist\NetOps-Setup.exe` 已重建（未签名）并含 **`NetOpsCLI.exe`** 控制台 CLI；版本已改为单一来源；已初始化本地 git 仓库并创建首个提交 + `v0.1.0` tag（尚未推送远端）。**
+> 面向接手的下一个 AGENT / 维护者。最后更新：2026-12-21 15:15（Asia/Shanghai）
+> 当前状态：**全量测试 712 项通过（32 个测试文件，本地 0 skip；CI 下 3 项硬件 sniff 按 `NETOPS_SKIP_LIVE_HW=1` 跳过）；源代码覆盖率 80%（门槛 75%，11,011 语句 / 2,239 未覆盖，line-rate 0.7967）；打包版自检 8 项通过；`gui/app.py` 已拆分为 widgets + 6 个页面 mixin（603 行核心）；大 pcap 自动 raw 快速路径（100k 包 22.3s → 约 1.0s）；发行物 `dist\NetOps-v0.1.0-win64.zip` + `dist\NetOps-Setup.exe` 已重建，含 **`NetOpsCLI.exe`** 控制台 CLI，并已用自签开发证书 `CN=NetOps Local Code Signing` 签名（当前未受信 → `UnknownError`；商业证书仍缺）；版本已改为单一来源；已初始化本地 git 仓库并创建提交 + `v0.1.0` tag（尚未推送远端）；可见桌面验收因 CUA 授权两次超时未执行（见 §18）。**
 
 ---
 
@@ -36,7 +36,7 @@ NetOps 是一个 Windows 桌面端「网络故障诊断 + 受控修复」工具�
 ```powershell
 $py = 'C:\Users\guoyu\AppData\Local\Programs\Python\Python313\python.exe'
 
-# 全量测试（当前 706 项，约 22 秒）
+# 全量测试（当前 712 项，约 22 秒；不加 NETOPS_SKIP_LIVE_HW 时 0 skip）
 & $py -m unittest discover -s netops/tests -t .
 
 # 生成/重生成测试 fixtures（改了 netops/tests/fixtures_data.py 后执行）
@@ -102,7 +102,7 @@ NetOps/
 │  │  ├─ tray.py           Windows 系统托盘（pywin32 懒加载；失败自动降级；不创建真实图标时也能 import）
 │  │  └─ smoke.py          GUI 冒烟（`--pages`、`--device`、`--capture`、默认首页截图）
 │  ├─ schema/              evidence.v2 / device-evidence.v1 / pcap-evidence.v1 / decision.v1 / action_codes.schema.json
-│  ├─ tests/               31 个 test_*.py + fixtures_data.py + fixtures/（JSON + vendor_configs/*.txt；含 gui_split_baseline.json）
+│  ├─ tests/               32 个 test_*.py + fixtures_data.py + fixtures/（JSON + vendor_configs/*.txt；含 gui_split_baseline.json）
 │  ├─ logs/                运行产物（incidents、audit.jsonl、pcap、reports、backups、bundles、gui 冒烟图）
 │  ├─ action_codes.json    当前生效动作码表（18 个码）；draft/example 是同结构草稿/示例
 │  ├─ README.md            ★ 用户/开发说明（最权威的用法文档）
@@ -110,10 +110,11 @@ NetOps/
 ├─ netops_gui_entry.py     打包入口：GUI + `--selftest [out.json]`（8 项含 ops_modules；写 selftest-report.json / selftest-trace.txt；崩溃写 netops-crash.log）
 ├─ netops_cli_entry.py      打包版 CLI 入口（console `NetOpsCLI.exe`，与 `python -m netops` 同参数/退出码）
 ├─ netops.cmd / 启动NetOps网络诊断助手.cmd    便捷启动
-├─ build_dist.ps1 / build_dist.cmd            一键构建（6 段：测试→PyInstaller GUI→拷贝→build_cli 合并→zip→Inno 安装器→签名+哈希；支持 -SkipInstaller/-SignPfx/-SignPfxPassword/-SignThumbprint）
-├─ packaging/                               使用说明.txt、安装说明.txt、netops.ico、version_info.txt（占位符模板）、NetOps.iss、build_installer.ps1（-AppVersion）、build_cli.ps1、sign_dist.ps1
+├─ build_dist.ps1 / build_dist.cmd            一键构建（6 段：测试→PyInstaller GUI→拷贝→build_cli 合并→zip→Inno 安装器→签名+哈希；支持 -SkipInstaller/-SignPfx/-SignPfxPassword/-SignThumbprint/-TimestampUrl/-NoSign；无显式证书时自动发现 CN=NetOps Local Code Signing）
+├─ packaging/                               使用说明.txt、安装说明.txt、netops.ico、version_info.txt（占位符模板）、NetOps.iss、build_installer.ps1（-AppVersion）、build_cli.ps1、sign_dist.ps1、dev-signing/（自签开发证书公钥 + README）
 ├─ .github/workflows/ci.yml                 GitHub Actions（windows-latest + Python 3.13 → scripts/ci.ps1；上传 coverage/doctor 产物）
 ├─ scripts/ci.ps1 coverage.ps1 bench_pcap.py  CI 总控/覆盖率(阈值75)/大 pcap 基准
+├─ scripts/install-dev-cert.ps1 uninstall-dev-cert.ps1 new-dev-cert.ps1  自签开发证书信任/撤销/重建（仅当前用户）
 ├─ requirements-dev.txt requirements-build.txt .coveragerc .gitignore 开发依赖、构建依赖（PyInstaller 6.22.3/Pillow 12.3.0；Inno 6.7.3 外部）、覆盖率配置、忽略规则
 ├─ artifacts/                               本地 CI 产物（coverage.xml、htmlcov/、doctor.json；.gitignore 已忽略）
 ├─ device_running_config.txt                 真实华为样例（NetOps-Lab-SW01）
@@ -192,11 +193,11 @@ NetOps/
   - **首次使用向导**：`OnboardingWizard(app, modal=False)`；`main()` 在 `cfg.gui.onboarding_done` 未置位时 `root.after(300, app.maybe_show_onboarding)`；页面含环境检查（`delivery.delivery_checks`：运行方式/Npcap/日志目录/配置/设备清单/scapy/管理员）、Npcap 指引与下载/重新检测、只读安全说明、开始体检/查看说明/完成/跳过；完成或跳过写 `gui.onboarding_done=true`（测试用 `_write_cfg` patch）；设置页顶部有「重新打开首次使用向导」+环境摘要+退出程序按钮；抓包页有「Npcap 安装指引」（非阻塞 Toplevel + 下载页/重新检测）。
   - **Npcap 引导（不随包）**：`delivery.detect_npcap(system_root=None, extra_dirs=None)` 检查 `System32\wpcap.dll`/`SysWOW64\wpcap.dll`（+版本探测，pywin32 优先、ctypes 兜底），`npcap_guidance()` 给状态/未装时可用功能/官方下载步骤/OEM 许可说明（再分发需 Nmap Software LLC 的 OEM 商业许可，本程序不附带）；`netops doctor` → `netops.delivery.v1`（含 npcap/checks/text/guidance）；`open_npcap_download()` 只由按钮触发。
   - **系统托盘**：`gui/tray.py`（pywin32 懒加载；`tray_supported()` / `TrayIcon(on_show, on_exit, icon_path=...)` / `start()` / `stop()` / `notify()`）；`main()` 启动托盘，关闭窗口默认 `withdraw()` 到托盘，右键菜单「打开主界面 / 退出 NetOps」，`_poll_tray_events` 把托盘线程回调经队列送回 Tk 主线程；失败自动降级为普通窗口退出。内置 exe 图标 `packaging/netops.ico`（PyInstaller `--icon` + `--add-data`），`main()` DPI 感知 + `root.iconbitmap`。
-  - **代码签名（可选）**：`packaging/sign_dist.ps1 -Pfx ... -PfxPassword ...` 或 `-Thumbprint`（有 signtool 用 signtool，否则 Set-AuthenticodeSignature；`-VerifyOnly` 报告状态）；`build_dist.ps1` 支持 `-SignPfx/-SignPfxPassword/-SignThumbprint/-TimestampUrl`（先签 NetOps.exe，再签 Setup.exe）。**本环境无商业证书，交付 exe 为 NotSigned**；已用临时自签证书验证签名流程（副本签后 signer 存在，证书已删，未用于交付）。
+  - **代码签名（2026-12-21：自签开发证书已用于交付）**：`packaging/sign_dist.ps1 -Pfx ... -PfxPassword ...` 或 `-Thumbprint`（有 signtool 用 signtool，否则 Set-AuthenticodeSignature；`-VerifyOnly` 报告状态）；`build_dist.ps1` 支持 `-SignPfx/-SignPfxPassword/-SignThumbprint/-TimestampUrl/-NoSign`，未显式传证书时自动发现 `CN=NetOps Local Code Signing`（CurrentUser\My，有私钥）并签 `NetOps.exe`+`NetOpsCLI.exe`（zip 前）与 `NetOps-Setup.exe`；自签自动跳过 RFC 3161 时间戳。当前证书：RSA 3072/SHA-256，2026-12-21~2028-12-21，SHA-1 `E25017A579FB7737661E099569D6A648E5D4B66D`；公钥 `packaging/dev-signing/NetOps-Local-CodeSigning.cer`（zip 内 `dev-signing/`）。**⚠ 默认不受 Windows 信任：三个 exe 的 Authenticode 状态为 `UnknownError`（不受信任根），不是商业可信签名**；本机要 Valid 需用户交互运行 `scripts/install-dev-cert.ps1`（Root 导入会弹安全确认，非交互会话失败/挂起；TrustedPublisher 已用 certutil 导入，Root 未导入，未绕过安全提示）。撤销 `scripts/uninstall-dev-cert.ps1`；重建 `scripts/new-dev-cert.ps1`。对外正式发布仍需受信任商业/组织证书。
 - **工程化 / 性能（本轮）**：
   - **GUI 拆分**：`app.py` 2879→603 行；`widgets.py` 352；`pages_home/endpoint/device/pcap/history/settings.py` 269/63/416/584/473/265；`App(HomeMixin, EndpointMixin, DeviceMixin, PcapMixin, HistoryMixin, SettingsMixin)`；106 个方法 AST 与拆分前一致；`app.py` re-export 常量/helpers/ScrollFrame/DecisionCard/模块（messagebox/filedialog/simpledialog/load_config）；`test_gui_split.py` 9 项（方法归属/不得重复/旧 import/patch 目标/逐方法对照 backup 可选）。
   - **大 pcap 性能**：`analyze_pcap(..., engine='auto')`：≥512KiB 且以太网（经典 pcap linktype 1 / pcapng 全部 IDB linktype 1）→ 纯 Python raw（`meta.engine='raw'`，不 import scapy）；否则 scapy；可显式 `engine='scapy'|'raw'`（`fallback` 别名，非法 ValueError）；`_analyze_fallback` 保留 `engine='fallback'`。`netops/pcap/reader.py` 流式读取（不整文件 read_bytes；pcapng 默认 tsresol 修复、二进制 tsresol、if_tsoffset、大端区块、SPB ts=None）。raw parity：ARP/未应答/冲突、TCP 健康（retrans/dup_ack/zero_window + 专家锚点，含 L2 padding 语义）、ICMP unreachable、mDNS 计数、DNS/TLS/指标/目标过滤/max_packets。与 scapy 归一化完整证据 0 diff：13 个真实抓包 + 10.8MB 20,894 包实录 + 合成 15k 包。基准：100k 合成 22.3s→auto 1.0s（约 22×）；1.09MB 真实 pcapng 1.2s/0.31s→0.02s；10.8MB 5.61s→0.28s。`scripts/bench_pcap.py`。
-  - **CI / 覆盖率**：`.github/workflows/ci.yml`（push/PR/dispatch；windows-latest；Python 3.13；requirements-dev → `scripts/ci.ps1`；上传 artifacts）；`scripts/ci.ps1`（compile→JSON assets→coverage→`--help`→`doctor`）；`scripts/coverage.ps1`（-FailUnder 75/-NoHtml/-NoXml）；`.coveragerc`（source=netops, omit tests, fail_under=75）；`requirements-dev.txt`（scapy 2.8.0/coverage 7.17.3/pywin32 312/PyYAML 6.0.3）；`.gitignore`。当前 691 项测试，源代码覆盖率 80%（11,011 stmts / 2,207 miss），`artifacts/coverage.xml` line-rate 0.7996 + htmlcov + doctor.json。
+  - **CI / 覆盖率**：`.github/workflows/ci.yml`（push/PR/dispatch；windows-latest；Python 3.13；requirements-dev → `scripts/ci.ps1`；上传 artifacts）；`scripts/ci.ps1`（compile→JSON assets→coverage→`--help`→`doctor`）；`scripts/coverage.ps1`（-FailUnder 75/-NoHtml/-NoXml）；`.coveragerc`（source=netops, omit tests, fail_under=75）；`requirements-dev.txt`（scapy 2.8.0/coverage 7.17.3/pywin32 312/PyYAML 6.0.3）；`.gitignore`。当前 712 项测试（32 文件；本地全量 0 skip；CI 下 3 项硬件 sniff 跳过），源代码覆盖率 80%（11,011 stmts / 2,239 miss），`artifacts/coverage.xml` line-rate 0.7967 + htmlcov + doctor.json。**硬件抓包与 CI 管道（2026-12-21 加固）**：`scripts/coverage.ps1` 在测试进程设 `NETOPS_SKIP_LIVE_HW=1`，`test_capture_live.py` 的 3 个真实 sniff 用例（valid/invalid filter 与 preset-stop capture）据此 skip，避免 Npcap 机器上 `NpcapHelper.exe` 继承 stdout 把 `pwsh | Select-Object` 管道卡住；普通 `unittest discover` 不设该变量，仍跑全部 712 项（0 skip）。
 - **P1 交付补齐（2026-12-21）**：
   - **打包版 CLI**：`netops_cli_entry.py` + `packaging/build_cli.ps1`；PyInstaller console onedir `NetOpsCLI`（8.33MB）构建后与 GUI 共享 `_internal` 合并 → `dist/NetOps/NetOpsCLI.exe`（console 子系统；与 `python -m netops` 参数/退出码一致；覆盖 `--help/--version/doctor/trend/batch/analyze-pcap/online-batch/bundle/retest`；建议 `--out` 写 UTF-8）。`build_dist.ps1` 新增 `[3b/5]` 构建/合并步骤并在 zip/安装器之前；zip/安装器自动带上 CLI；`使用说明.txt` 新增命令行章节。zip 25.5→33.7MB、安装器 21.9→29.7MB（增量主要是 7.95MB CLI exe）。
   - **版本单一来源**：`netops/__init__.py::__version__`；`build_dist.ps1` 读取并生成 `build/version_info.txt`（`packaging/version_info.txt` 改为 `@VERSION@/@VERSION4@/@VERSION_TUPLE@` 模板）、决定 zip 名、传 `/DAppVersion=<ver>` 给 `build_installer.ps1 -AppVersion`；`.iss` 用 `{#AppVersion}` 且保留 `#define AppVersion "0.1.0"` 独立默认值。`test_installer_assets.py` 改为校验模板/占位符/默认值与 `__version__` 一致。
@@ -205,7 +206,7 @@ NetOps/
   - **git**：初始化本地仓库，首个提交 + `v0.1.0` tag（无远端，未推送；GitHub Actions 未实跑）。
 - 执行层受控 3 动作 + GUI 确认按钮 + CLI apply
 - 打包：`build_dist.ps1`（cmd 包装）5 步 → 测试 → PyInstaller（onedir/windowed/collect-all scapy/--add-data scripts、action_codes、examples、schema、netops.ico、--icon、--version-file packaging/version_info.txt）→ 拷贝用户文件与使用说明 → `dist/NetOps-v0.1.0-win64.zip` → `packaging/build_installer.ps1` → `dist/NetOps-Setup.exe` → `dist/SHA256SUMS.txt`；`NetOps.exe --selftest` 8 项检查（imports/**ops_modules**/action_table/device_parse/pcap_analyze/endpoint_collect/capture_import/decide；ops_modules 额外 import delivery/onboarding/tray 并校验 detect_npcap/build_trend；报告另含 `npcap` 与 `tray_supported`）
-- 测试：31 个测试文件共 706 项（0 skip）：无头 GUI 49 + GUI 拆分 9、delivery 41、安装器资产 15（含版本单一来源 3）、工程资产 16、pcap 45+10、SNMP 83、在线批量 43、趋势 45、CLI 集成 8、打包 CLI 12；其余同前
+- 测试：32 个测试文件共 712 项（本地 0 skip；CI 3 硬件 sniff skip）：无头 GUI 49 + GUI 拆分 9、delivery 41、安装器资产 15（含版本单一来源 3）、工程资产 16、pcap 45+10、SNMP 83、在线批量 43、趋势 45、CLI 集成 8、打包 CLI 12、签名/环境守卫 6；其余同前
 - 近两轮 UI：**ScrollFrame 全局滚轮路由**——`bind_all("<MouseWheel>")` + 指针下 widget 归属判断（`winfo_containing` + master 链），鼠标在滚动区内任意位置（文字/卡片/表格上）都能滚动；Text 有自身滚动条时优先让 Text 滚；`scroll_to_top()` 在分析完成后调用。**不要再用 Enter/Leave 绑定**（移到子控件会失效）。
 
 ---
@@ -215,7 +216,7 @@ NetOps/
 1. **在线 SSH 未真机验证**：无设备凭据，仅 mock 单测（命令序列、分页残渣清理、回退、无回显切段）。拿到真机后先跑 `netops collect --device`（或填 `inventory.json`）核对；注意不同 VRP/Comware 版本对 `;` 组合命令/无 TTY 执行通道的回显差异。
 2. **非华为解析器只用自造样例验证**：H3C v5、IOS-XE、Juniper brace、中兴等均如此；真实配置有出入时按厂家模块补规则 + 加 fixtures golden。
 3. **执行层范围有限**：仅 3 个本机动作，其它动作码返回 `not_supported`；设备类动作保持人工。`ACT_PROXY_FIX` 现在会刷新 WinINet 并广播 `WM_SETTINGCHANGE`（`Environment` / `Windows Settings\Internet Settings`），资源管理器和新启动进程可及时感知；但**已打开的程序**仍可能需要重启才能重读环境变量（系统无法强制）。
-4. **打包/签名**：Npcap 未随包（需到 npcap.com 下载；再分发需 Nmap OEM 许可，只做检测引导）；**exe 当前未签名（NotSigned）**，SmartScreen 首次可能拦截；签名脚本/参数已备（需商业证书 PFX 或证书指纹）；安装器构建需本机已装 Inno Setup 6（本机 6.7.3，非项目自带）；仅 64 位 Windows 10/11。
+4. **打包/签名**：Npcap 未随包（需到 npcap.com 下载；再分发需 Nmap OEM 许可，只做检测引导）；**exe 已用自签开发证书签名，但默认未受 Windows 信任（UnknownError），SmartScreen/未知发布者提示仍可能出现**；本机如需 Valid 须用户交互运行 `scripts/install-dev-cert.ps1` 并在安全提示点“是”；对外正式发布仍需受信任商业/组织证书（本环境无）。安装器构建需本机已装 Inno Setup 6（本机 6.7.3，非项目自带）；仅 64 位 Windows 10/11。
 5. 未做：Web UI、按进程实时吞吐；SNMP 仅 v1/v2c GET/GETNEXT（无 v3/GETBULK/IPv6 目标/分片重组）；在线批量 GUI 固定 workers=4；`--timeout` 只覆盖 SSH/SNMP 配置超时，不做线程级强制 kill；SNMP 任一接口列失败会写 errors，可能使设备「正常」降为 medium；SNMP 只有 IF-MIB（无 VLAN/Trunk/STP 配置语义）；`collect --device` / `run` 仍取 inventory 首台（多台用 online-batch 或界面按钮）。
 6. 抓包 TLS 解析仍为启发式（明文握手/alert 特征，不做解密/TCP 重组）；回退路径已补 IPv6/DNS A-AAAA-CNAME/TLS 握手/耗时指标，但不做 TCP 重组与 DNS over TCP；点击专家卡片打开匹配会话详情（锚点显示帧号），未做逐帧查看器。
 7. 配置漂移仍只比对两侧都存在的接口（已支持 GigabitEthernet/GE/Gi 等归一化，不再要求接口名完全一致；仅单侧存在的接口不报告）；基线解析失败/未匹配到基线时跳过漂移比对（自动匹配失败会写入 `errors[section=intent]`）。
@@ -223,10 +224,10 @@ NetOps/
 9. 本机 `netops/logs/` 里混有开发期冒烟截图/旧 incident（正常，不参与构建；`build_dist.ps1` 只拷指定文件）。
 10. 路线图（按用户 2026-12-20 排序）：①修复闭环（完成）→ ②诊断包/整合报告（完成）→ ③配置合规检查 + 漂移增强（完成）→ ④抓包深挖（完成）→ ⑤在线批量/SNMP/巡检趋势（完成）→ ⑥交付体验（完成）→ ⑦工程化（本轮完成：拆 app.py、CI、覆盖率、大 pcap 性能）。
 11. 趋势局限：按本地日历日、不含无 ts 记录、不按 trigger 去重；`top_diagnoses` 含「正常」但摘要只显示非正常；历史页固定 7 天，CLI 可 `--days`。合规中的"未使用端口"以 BPDU 防护/管理 VLAN/Trunk 过宽等已有项替代，未单独做"闲置端口 shutdown"检查。
-12. 交付体验局限：托盘右键菜单/气泡未做可视桌面实测（仅消息注入+启停冒烟）；`main()` 自动弹向导与托盘组合未在可见桌面完整走一遍（向导/托盘各自 headless/注入验证）；托盘依赖 pywin32（打包已带，缺失时自动降级为普通窗口）；安装器未做代码签名与自动更新；卸载保留用户日志/配置/inventory，只清理 installed files 与自检产物。
-13. 工程化现状/局限：已初始化本地 git 仓库（commit + `v0.1.0` tag），但尚无远端，GitHub Actions workflow 仍只做了 YAML/AST/静态校验与本机 pwsh7 + PS5.1 执行，**未在 GitHub 托管 windows-latest 上实跑**；覆盖率门槛 75%，当前 80%（11,011 stmts / 2,205 miss，无分支覆盖率）；`test_gui_split` 已改用 `fixtures/gui_split_baseline.json` 冻结 AST 基线，不再依赖临时备份、无 skip（逐方法原文校验只在拆分当时对原文件做过，基线用于防后续漂移）；整模块替换补丁（`app.messagebox = fake`）不会作用到 mixin 的模块引用，属性 patch 正常；`app.load_config` patch 只覆盖 `App.__init__`（`pages_settings._save_probe_settings` 使用自己的 load_config，与拆分前一致）；本机跑 CI 时曾出现一次 scapy `NpcapHelper.exe` 残留子进程继承 stdout 管道，使 PowerShell 等待超时（约 2h 后随进程结束才返回；覆盖/测试实际通过）——硬件相关 `test_capture_live` 在装有 Npcap 的交互环境偶发；建议本地 CI 加超时或设 `NETOPS_SKIP_LIVE_HW=1`（托管 runner 无 Npcap 会自动跳过）。
+12. 交付体验局限：托盘右键菜单/气泡未做可视桌面实测（仅消息注入+启停冒烟）；`main()` 自动弹向导与托盘组合未在可见桌面完整走一遍（向导/托盘各自 headless/注入验证）；托盘依赖 pywin32（打包已带，缺失时自动降级为普通窗口）；安装器现由自签开发证书签名（未受信）；无自动更新；卸载保留用户日志/配置/inventory，只清理 installed files 与自检产物。
+13. 工程化现状/局限：已初始化本地 git 仓库（commit + `v0.1.0` tag），但尚无远端，GitHub Actions workflow 仍只做了 YAML/AST/静态校验与本机 pwsh7 + PS5.1 执行，**未在 GitHub 托管 windows-latest 上实跑**；覆盖率门槛 75%，当前 80%（11,011 stmts / 2,239 miss，line-rate 0.7967，无分支覆盖率）；CI/coverage 下 3 项硬件 sniff 跳过（`NETOPS_SKIP_LIVE_HW=1`，见 §18），本地全量 712 项 0 skip；`test_gui_split` 已改用 `fixtures/gui_split_baseline.json` 冻结 AST 基线，不再依赖临时备份、无 skip（逐方法原文校验只在拆分当时对原文件做过，基线用于防后续漂移）；整模块替换补丁（`app.messagebox = fake`）不会作用到 mixin 的模块引用，属性 patch 正常；`app.load_config` patch 只覆盖 `App.__init__`（`pages_settings._save_probe_settings` 使用自己的 load_config，与拆分前一致）；本机跑 CI 时曾出现一次 scapy `NpcapHelper.exe` 残留子进程继承 stdout 管道，使 PowerShell 等待超时（约 2h 后随进程结束才返回；覆盖/测试实际通过）——现已通过 `scripts/coverage.ps1` 设 `NETOPS_SKIP_LIVE_HW=1` 加固（§18），CI 37.4s 正常退出 0；不要再移除该保护。
 14. 大 pcap 限定：auto fast path 仅在 ≥512KiB 且全部接口 linktype 1 时启用（512KiB 以下真实 387KB pcapng 仍 scapy）；非以太网自动回退 scapy；raw 路径刻意按 scapy 语义把 TCP 头后至 L2 帧尾都算 payload（含以太网 padding）；if_tsoffset raw 支持而 scapy 2.8 忽略；大端 pcapng 与 tsoffset 分支无真实样本；raw 输出与 scapy 归一化证据 0 diff（13 真实样本 + 实录 + 合成）但仍是独立启发式实现，未见类型可能有细微差异；`meta.engine` 为 `scapy|raw|fallback`。
-15. 尚未做（用户明确「真机测试放最后」）：真机 SSH/SNMP 联调、商业代码签名（当前 NotSigned）、可见桌面首次向导/托盘/实时抓包验收；本地 git 未推送远端，托管 CI 未实跑。
+15. 尚未做（用户明确「真机测试放最后」）：真机 SSH/SNMP 联调、对外受信任的商业代码签名（当前仅自签开发证书；本机 Root 信任待用户交互确认）、可见桌面首次向导/托盘/实时抓包验收（CUA `getApp` 授权两次 `APP_ACCESS_TIMED_OUT`，未绕过；见 §18）；本地 git 未推送远端，托管 CI 未实跑。
 
 ---
 
@@ -252,10 +253,10 @@ NetOps/
 - **巡检趋势**：`trend.build_trend(logs_dir, days=7, now=None)` 只读 `logs/incidents/*.json`（跳过 meta/非法/无 ts）；本地日历日窗口含今天，`per_day` 从旧到新含零值日；上一窗口为空时 `trend='unknown'`；`top_diagnoses` 含正常但 `summary_text` 只列非正常；retest 记录也计入（未按 trigger 去重）；days 强制 int clamp 1..90。GUI `hist_trend_lbl` 在 `refresh_history` 内更新、失败静默 `—`。
 - **环境检查 / Npcap**：`netops/delivery.py` 绝不附带或伪造 Npcap；`detect_npcap(system_root=..., extra_dirs=...)` 便于用假根目录测试；`DELIVERY` 的检查会在 logs 目录写一个临时文件并立即删（tests 用 temp cfg）；`checks_text` 的 `✓` 在 GBK 旧控制台可能无法编码 → `cli._print_json` 捕获 `UnicodeEncodeError` 并降级字符（`netops doctor` 仍 exit 0；JSON 文件正常 UTF-8）；`environment_report` 可注入 `now`。
 - **首次向导 / 托盘**：自动弹向导只在 `netops/gui/app.py::main()` 里 `root.after(300, app.maybe_show_onboarding)`；测试直接建 `App`，不会自动弹，也不可在此路径外触发；向导默认 `modal=False`，main 用 modal；完成/跳过写 `gui.onboarding_done` 并 `_write_cfg()`（headless 测试务必 `mock.patch.object(app, '_write_cfg', return_value=True)`，避免写真实 `netops/config.json`）；关闭 X 不标 done。托盘 `tray.py` 只在 `main()` 启动（headless 测试绝不 start 真图标）；win32 回调只入队，由 `_poll_tray_events` 在 Tk 主线程处理；`tray_supported()` 打包后应为 True（selftest 报告 `tray_supported`）；若无 pywin32/非 Windows 自动降级，关闭窗口走 destroy。
-- **打包 / 签名 / 安装器**：`build_dist.ps1` 用 `@iconArgs`（`--icon` + `--add-data packaging/netops.ico;netops`）与 `@versionArgs`（`--version-file packaging/version_info.txt`，文件需 UTF-8 BOM）；`version_info.txt` 写死 0.1.0.0，改版本需同步。`build_installer.ps1` 找 ISCC（`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe` 等），找不到只警告并跳过（便携 zip 仍生成）；Inno `Languages` 用条件编译：本机有 `ChineseSimplified.isl` 用中文，否则回退英文；`InfoAfterFile=安装说明.txt`；`[UninstallDelete]` 只删 selftest-report/trace/argv-debug/netops-crash.log，保留用户 logs/config/inventory。`sign_dist.ps1` 无证书只报告 NotSigned 并 exit 0；`-VerifyOnly` 未签名会 exit 2；有 `-Pfx` 时优先 signtool（本机没找到，会 fallback Set-AuthenticodeSignature）；测试自签证书注意用完从 `Cert:\CurrentUser\My` 删除。`build_dist.ps1` 无证书时不调用签名、不改变产物；有 `-SignPfx/-SignThumbprint` 才签并可能因时间戳服务器失败而 throw。
-- **GUI 拆分（app.py → widgets + pages_*）**：`app.py` 只保留 core + re-export；方法在各 mixin。`mock.patch('netops.gui.app.messagebox.showinfo')` 等属性 patch 对 mixin 有效（共享模块对象）；不要整模块替换 `app.messagebox = fake`（mixin 仍持旧引用）。`pages_settings._save_probe_settings` 使用自己导入的 `load_config`（与拆分前行为一致），patch `app.load_config` 只管 `App.__init__`。新增/移动页面方法时同步更新 `test_gui_split.py::EXPECTED_METHODS`（按归属集合，不按行号）；`test_gui_split` 的逐方法 AST 对照需要 `.cowork-temp/pre-eng/app.py`，清理后自动跳过。`onboarding.py` 仍从 `.app` 导入常量/ScrollFrame/_btn（re-export 保留）。
+- **打包 / 签名 / 安装器**：`build_dist.ps1` 用 `@iconArgs`（`--icon` + `--add-data packaging/netops.ico;netops`）与 `@versionArgs`（`--version-file build/version_info.txt`；`packaging/version_info.txt` 是 `@VERSION@` 模板，由 `__version__` 渲染）；改版本只改 `netops/__init__.py::__version__`。`build_installer.ps1` 找 ISCC（`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe` 等），找不到只警告并跳过（便携 zip 仍生成）；Inno `Languages` 用条件编译：本机有 `ChineseSimplified.isl` 用中文，否则回退英文；`InfoAfterFile=安装说明.txt`；`[UninstallDelete]` 只删 selftest-report/trace/argv-debug/netops-crash.log，保留用户 logs/config/inventory。`sign_dist.ps1` 无证书只报告 NotSigned 并 exit 0；`-VerifyOnly` 未签名会 exit 2；有 `-Pfx` 时优先 signtool（本机没找到，会 fallback Set-AuthenticodeSignature）。**当前开发证书**：`CN=NetOps Local Code Signing`（thumb `E25017A5…4B66D`）；`build_dist.ps1` 未传证书时自动发现它并签（自签自动跳过时间戳），`-NoSign` 强制不签；显式 `-SignPfx/-SignThumbprint` 优先并可能因时间戳服务器失败而 throw。自签证书 Root 信任需用户交互（`scripts/install-dev-cert.ps1`）；TrustedPublisher 已导入但 Root 未导入，故 `Get-AuthenticodeSignature` 仍 `UnknownError`。
+- **GUI 拆分（app.py → widgets + pages_*）**：`app.py` 只保留 core + re-export；方法在各 mixin。`mock.patch('netops.gui.app.messagebox.showinfo')` 等属性 patch 对 mixin 有效（共享模块对象）；不要整模块替换 `app.messagebox = fake`（mixin 仍持旧引用）。`pages_settings._save_probe_settings` 使用自己导入的 `load_config`（与拆分前行为一致），patch `app.load_config` 只管 `App.__init__`。新增/移动页面方法时同步更新 `test_gui_split.py::EXPECTED_METHODS`（按归属集合，不按行号）；`test_gui_split` 的 106 方法/2 类/8 函数已冻结为 `netops/tests/fixtures/gui_split_baseline.json` 的 AST sha256 基线，不再依赖 `.cowork-temp/pre-eng/app.py`、无 skip。`onboarding.py` 仍从 `.app` 导入常量/ScrollFrame/_btn（re-export 保留）。
 - **大 pcap 自动 raw 引擎**：`RAW_AUTO_MIN_BYTES=512*1024`；`probe_capture.ethernet_only` 决定资格（pcapng 全部 IDB linktype 1）；auto 选 raw 时不 import scapy（首调省 ~0.9s）。`meta.engine`：scapy / raw / fallback；`_analyze_fallback` 保持 fallback 供旧测试。raw 为对齐 scapy 把 TCP 头之后到 L2 帧尾全部算 payload（含以太网 padding，padding ACK 也计 dup_ack/retrans，注释已写）。改 raw 时先跑 `test_pcap_analyzer` + `test_pcap_perf`，并用 `scripts/bench_pcap.py --file ... --engine raw` 对照。pcapng tsresol 默认是 10^-6（曾误写整数 6 导致 duration 48M 秒）；支持二进制 tsresol/if_tsoffset/大端。reader 已流式（不要重新引入 `Path.read_bytes`）。
-- **CI / 覆盖率**：`.coveragerc` omit `netops/tests/*`，门槛 75%；`scripts/coverage.ps1` 先清旧 artifacts，再 coverage erase/run/report/xml/html；`scripts/ci.ps1` 还检查 compile、11 个 JSON 资产、`netops --help`、doctor.json。requirements-dev 固定 scapy 2.8.0 / coverage 7.17.3 / pywin32 312 / PyYAML 6.0.3；`.gitignore` 忽略 `.coverage*`、`artifacts/`、`build/`、`dist/`、`netops/logs/`、config/inventory、`.cowork-temp/`。PowerShell 脚本用 ASCII 输出并兼容 PS5.1/7；CI workflow 尚未在 GitHub 托管 runner 运行（无 git 仓库）；`test_engineering_assets.py` 只做静态/AST/YAML 校验，不在单测里跑覆盖率脚本。
+- **CI / 覆盖率**：`.coveragerc` omit `netops/tests/*`，门槛 75%；`scripts/coverage.ps1` 先清旧 artifacts，再 coverage erase/run/report/xml/html；`scripts/ci.ps1` 还检查 compile、11 个 JSON 资产、`netops --help`、doctor.json。requirements-dev 固定 scapy 2.8.0 / coverage 7.17.3 / pywin32 312 / PyYAML 6.0.3；`.gitignore` 忽略 `.coverage*`、`artifacts/`、`build/`、`dist/`、`netops/logs/`、config/inventory、`.cowork-temp/`。PowerShell 脚本用 ASCII 输出并兼容 PS5.1/7；已初始化本地 git 仓库 + 提交/tag，但无远端、CI workflow 尚未在 GitHub 托管 runner 运行；`test_engineering_assets.py` 只做静态/AST/YAML 校验，不在单测里跑覆盖率脚本。**CI 硬件守卫**：`coverage.ps1` 设 `NETOPS_SKIP_LIVE_HW=1` 跳过 3 项真实 sniff，避免 NpcapHelper 继承 stdout 挂住管道；普通全量 unittest 不要设该变量（保持 712 项 0 skip）。
 - **GUI 冒烟脚本**：`netops/gui/smoke.py` 的 `run_pages`/`run_capture_smoke` 原引用已移除的 `app.pcap_tree`（抓包页改卡片后遗留），已改为用 `app.pcap_conv_items` 计数。
 - **执行时间线兼容**：新代码优先读 `execution_log`；旧记录只有 `execution` 时 `presenters.execution_events` / `audit._timeline_entries` 回退为单条 `apply` 事件。`_confirm_execute` 写 `inc["execution"]` 后调用 `append_execution_event(inc, "apply", res)`；`rollback` 只追加 `rollback` 事件，不覆盖 `execution`。`append_execution_event` 的 `ts` 取显式 ts → `result.finished_ts` → `now_iso()`。
 - **复测语义**：端点重采失败 → 写结构化失败证据（`sources.endpoint="error"`），不复用旧端点证据；设备/抓包刷新失败或原文件不存在 → 复用旧证据并记 note；`sources` 只包含原记录实际有的层。`retest_incident` 要求旧证据里至少有 endpoint/device/pcap 之一，否则 `ValueError("该记录没有可复测的证据")`。
@@ -296,15 +297,20 @@ NetOps/
 - 2026-12-21 12:06：最终安装器冒烟：静默安装 rc=0（exe/CLI/说明齐全）→ 安装版 `NetOps.exe --selftest` rc=0 → `NetOpsCLI.exe --version`/`doctor` rc=0 → 卸载 rc=0；等待 0.5s 后安装目录已清除（Inno 卸载是异步的，立即读取可能看到 selftest 文件残留，稍等即无）。
 - 2026-12-21 14:30：最终全量：`Ran 706 tests in 22.262s — OK`（0 skip）；`test_engineering_assets`+`test_installer_assets` 31 tests OK；`test_cli_entry` 12 tests OK。
 - 2026-12-21 14:29：本地 CI `scripts/ci.ps1` 5 步全部通过（CI PASSED）：compile（含 netops_cli_entry.py）、11 个 JSON 资产、706 tests、`netops --help`、doctor 7 checks；覆盖率 **80%**（11,011 stmts / 2,205 miss），`artifacts/coverage.xml` line-rate 0.7997，htmlcov/doctor.json 已更新。注意：12:09 启动的一次管道式 CI 因 scapy `NpcapHelper.exe` 残留子进程继承 stdout 而等待约 2h 才由后台返回（内部测试/覆盖率实际通过）；见 §6-13，建议本地 CI 加超时/设 `NETOPS_SKIP_LIVE_HW=1`。
+- 2026-12-21 15:05：**最终自签重建**（`dev-signing/` 随包带 install/uninstall 脚本）：zip **33,696,808 B** / `acf9439a…d3f6`；Setup **29,727,136 B** / `a5f5e742…c651`；zip entries 1404；`NetOps.exe --selftest` 8/8、tray=True；`NetOpsCLI.exe --version`=netops 0.1.0；安装器静默安装→exe/CLI/dev-signing/安装说明齐全→signer=CN=NetOps Local Code Signing（UnknownError）→安装版 selftest rc=0→CLI version/doctor rc=0→卸载 rc=0（doctor 创建了 netops/logs 用户数据，按设计保留 `netops` 目录；临时目录已清）。
+- 2026-12-21 14:55：**自签开发证书签名重建（中间版）**：`build_dist.ps1` 自动发现 `CN=NetOps Local Code Signing` 并签名 → `NetOps.exe` 8,555,968 B、`NetOpsCLI.exe` 8,333,560 B、`NetOps-Setup.exe` **29,722,352 B** / SHA256 `3a6ec97853c8b4b289a30f1c294ff77c938647b48543b774740fb6252ef38714`；zip **33,695,394 B** / SHA256 `c3b455a30578dd1449335a66138725741ac493a51d4ea6b3c4d19f6e719d1513`（1402 entries，含 CLI、`dev-signing/` 证书与 README、签名说明）；三个 exe 的 SignerCertificate 均为 `CN=NetOps Local Code Signing`（thumb E25017A5…4B66D），但状态为 `UnknownError`（自签根未受信，预期）；`sign_dist.ps1` 签名后验证 exit 0。安装器编译无 warning/error。
+- 2026-12-21 14:49~14:54：**证书信任尝试**：`New-SelfSignedCertificate` 创建证书（RSA 3072/SHA-256/2 年，SHA-1 `E25017A579FB7737661E099569D6A648E5D4B66D`）；公钥导出至 `packaging/dev-signing/`；`certutil -user -addstore -f TrustedPublisher` 成功；`Import-Certificate` 到 CurrentUser\Root 报“此操作中不允许使用 UI”，.NET X509Store Root 导入挂起 >60s（安全确认 UI）被终止，Root 未导入；未绕过安全确认。在非交互/自动化会话中要 Valid 需用户自己交互运行 `scripts/install-dev-cert.ps1`。
+- 2026-12-21 14:56~15:05：**CI 环境守卫**：`scripts/coverage.ps1` 设 `NETOPS_SKIP_LIVE_HW=1`；`NETOPS_SKIP_LIVE_HW=1 unittest test_capture_live` → 5 tests OK (skipped=3)；纯本地全量 `Ran 712 tests in 22.634s — OK`（0 skip）；`scripts/ci.ps1` exit 0、37.4s 完成、CI PASSED，覆盖率 80%（11,011 stmts / 2,239 miss，line-rate 0.7967），3 项硬件 sniff skip；新增 `test_signing_assets.py` 6 项通过；`test_engineering_assets`+`test_installer_assets` 31 项通过。
+- 2026-12-21 14:44 & 14:53：**可见桌面验收尝试**：`cua.getCapabilities()` 显示 `sessionLocked=false`、screenRecording/accessibility=true；两次 `cua.getApp(dist\NetOps\NetOps.exe)` 均返回 `APP_ACCESS_TIMED_OUT`（等待用户批准超时，未获授权）。遵守规则未再重试、未用脚本绕过 UI 授权；因此首次向导自动弹出、托盘右键/气泡、实际实时抓包可见流程**仍未做**。需要用户在 CUA 授权提示出现时点允许，或人工按验收清单走查。
 - 2026-12-21 11:32~11:45：打包 CLI 临时副本冒烟（cli-packaging）：`--help`/`--version`、`doctor`、`trend --days 7`、`analyze-pcap`、`batch` 正常；`online-batch` 缺 inventory rc=1 中文报错无 traceback；合并后 GUI selftest 8/8；zip 约 +7.77MB。
 - 视觉验证截图：`netops/logs/gui-device-overview.png`（设备页配置总结/概况/问题卡片）、`netops/logs/gui-pcap-scroll.png`（旧抓包页卡片与滚动）。
 - 已知测试/产物：`netops/logs/` 下 audit/incidents 数量较多是开发期积累，`rotate_logs` 会在 GUI 历史页打开时自动按上限（500/5000）清理。
 
 ## 9. 接手后建议的第一步
 
-1. 跑一遍全量测试确认环境：`& $py -m unittest discover -s netops/tests -t .`（应为 706 OK、0 skip）；或 `pwsh -File scripts\ci.ps1` 跑完整本地 CI（含覆盖率 ≥75%；若装有 Npcap 且终端管道卡住，检查是否 NpcapHelper 残留子进程）。
+1. 跑一遍全量测试确认环境：`& $py -m unittest discover -s netops/tests -t .`（应为 712 OK、0 skip）；或 `pwsh -File scripts\ci.ps1` 跑完整本地 CI（含覆盖率 ≥75%；CI 下自动跳过 3 项硬件 sniff，约 37s，避免 NpcapHelper 管道挂起）。
 2. 有真机的话优先验证：在线 SSH 采集（`inventory.json` + `collect --device` / `online-batch`）、SNMP 只读采集（`collect --device --snmp` 或 inventory protocol=snmp）与真实多厂家配置解析。
-3. 用户 2026-12-20 给出的顺序：①修复闭环（已完成）→ ②诊断包/整合报告（已完成）→ ③配置合规检查 + 漂移增强（已完成）→ ④抓包深挖（已完成）→ ⑤在线批量/SNMP/巡检趋势（已完成）→ ⑥交付体验（已完成）→ ⑦工程化（下一项，未开始）。
+3. 用户 2026-12-20 给出的顺序：①修复闭环（已完成）→ ②诊断包/整合报告（已完成）→ ③配置合规检查 + 漂移增强（已完成）→ ④抓包深挖（已完成）→ ⑤在线批量/SNMP/巡检趋势（已完成）→ ⑥交付体验（已完成）→ ⑦工程化（已完成）。2026-12-21 又完成 P1 交付补齐（§17）与自签签名/CI 环境守卫（§18）；剩余：真机联调（放最后）、商业受信证书、可见桌面验收（待 CUA 授权）、推送远端跑托管 CI。
 
 ---
 
@@ -498,9 +504,34 @@ NetOps/
 4. **构建依赖**：`requirements-build.txt`（`-r requirements-dev.txt` + PyInstaller 6.22.3 + Pillow 12.3.0；Inno Setup 6.7.3 为原生外部前置）；requirements-dev 注释同步。
 5. **本地 git 仓库**：`git init` + 首个提交 + `v0.1.0` tag（尚未配置远端；`dist/`、`build/`、`artifacts/`、`netops/logs/`、`.cowork-temp/` 均被 `.gitignore` 忽略）。
 6. **测试（691 → 706，31 个文件，+15）**：`test_cli_entry.py` 12 项（入口委托/脚本静态/假 staging 合并/StageOnly/SkipBuild）；`test_installer_assets.py` 12→15（版本模板占位符、build 从 `__version__` 读取、`requirements-build.txt` 固定版本）。
-7. **未做（按要求放最后）**：真机 SSH/SNMP 联调、商业代码签名、可见桌面首次向导/托盘/实时抓包验收；托管 GitHub Actions 未实跑（无远端）。本轮仍为 NotSigned。
+7. **未做（按要求放最后）**：真机 SSH/SNMP 联调、商业代码签名、可见桌面首次向导/托盘/实时抓包验收；托管 GitHub Actions 未实跑（无远端）。本轮仍为 NotSigned（§18 已改为自签开发证书；商业受信证书与桌面验收仍未完成）。
 
 本轮新增/改动文件：`netops_cli_entry.py`（新）、`packaging/build_cli.ps1`（新）、`netops/tests/test_cli_entry.py`（新）、`netops/tests/fixtures/gui_split_baseline.json`（新）、`netops/tests/test_gui_split.py`、`netops/tests/test_installer_assets.py`、`netops/tests/test_engineering_assets.py`、`packaging/version_info.txt`、`packaging/NetOps.iss`、`packaging/build_installer.ps1`、`build_dist.ps1`、`requirements-build.txt`（新）、`requirements-dev.txt`、`scripts/ci.ps1`、`netops/README.md`、`packaging/使用说明.txt`、`HANDOVER.md`、`.gitignore`（已有）、`dist/*`（重建产物）、`artifacts/*`（本地 CI 产物）。
+
+---
+
+## 18. 2026-12-21 下午增量（712 项测试版：自签代码签名、CI 环境守卫；桌面验收被授权阻塞）
+
+用户指示：「弄2 3 跟环境注意」（2=代码签名，3=可见桌面验收，环境注意=NpcapHelper 挂起）。
+
+1. **代码签名（自签开发证书，已用于交付）**
+   - 新建 `CN=NetOps Local Code Signing`（RSA 3072 / SHA-256 / 2 年；SHA-1 `E25017A579FB7737661E099569D6A648E5D4B66D`），私钥在构建机 CurrentUser\My；公钥 `packaging/dev-signing/NetOps-Local-CodeSigning.cer` + README。
+   - 新增 `scripts/install-dev-cert.ps1`（用户交互导入 CurrentUser Root + TrustedPublisher；Root 有 Windows 安全确认；自动在同目录/仓库 `packaging\dev-signing` 找 .cer）、`uninstall-dev-cert.ps1`、`new-dev-cert.ps1`；`build_dist.ps1` 把 install/uninstall 两脚本复制进 `dist\NetOps\dev-signing\` 随 zip/安装器分发。未使用机器上其它项目证书（LanScope/WHM，均未受信）。
+   - `build_dist.ps1`：无显式 `-SignPfx/-SignThumbprint` 时自动发现本开发证书并签名（自签跳过时间戳）；`-NoSign` 可强制不签；新增 `-NoSign` 参数；`dev-signing/` 公钥+README 随 dist/zip。
+   - 三个产物签名 subject/thumb 正确；但**状态为 `UnknownError`（不受信任的根）**。TrustedPublisher 已导入；Root 导入需要用户确认 Windows 安全提示，自动化会话里 `Import-Certificate` 报不允许 UI、.NET 导入阻塞，未绕过。用户交互运行 `scripts/install-dev-cert.ps1` 后应变为 `Valid`；撤销用 `uninstall-dev-cert.ps1`。**对外正式发布仍需受信任商业/组织证书**。
+   - 打包版自签不等于 SmartScreen 信任；使用说明第八节/安装说明第六节/README 已说明。
+2. **环境注意（NpcapHelper 管道挂起，已加固）**
+   - 根因：装有 Npcap 时 scapy 实时 sniff 可能残留 `NpcapHelper.exe` 继承 stdout，`pwsh ... | Select-Object` 等待管道 EOF 可挂很久（12:09 一次 CI 挂约 2h；测试/覆盖率本身通过）。
+   - 修复：`scripts/coverage.ps1` 在 coverage/unittest 子进程环境设 `NETOPS_SKIP_LIVE_HW=1`；`test_capture_live.py` 3 个硬件 sniff 用例 `@unittest.skipIf(SKIP_LIVE_HW, ...)`；普通 `unittest discover` 不设 env → 全量 712 项 0 skip。CI 结果：exit 0、37.4s、CI PASSED、80% (11,011/2,239, line-rate 0.7967)、skipped=3。
+   - **不要移除该保护**；需要手工跑 CI 用 `scripts/ci.ps1`/`coverage.ps1`。
+3. **可见桌面验收（未完成 — 被 CUA 授权阻塞）**
+   - 会话已解锁（`sessionLocked=false`），但两次 `cua.getApp` 申请 NetOps 访问均 `APP_ACCESS_TIMED_OUT`（用户未响应批准）。按规则未重试/未绕过，也未用脚本合成 UI 操作。
+   - 因此 ①首启向导自动弹出并写 `onboarding_done` ②关闭窗口→托盘→右键打开/退出 ③真实 Npcap 实时抓包可见页面 ④点击异常卡片定位会话：**仍未可见验收**。已有 headless/注入测试不变；需用户在下一次 CUA 授权提示点允许，或人工按 `HANDOVER §15` 清单走查。
+4. **测试（706 → 712，32 文件，+6）**：`test_signing_assets.py` 6 项（证书/指纹/生命周期脚本/自动签名/文档/NETOPS_SKIP_LIVE_HW 守卫）。本地 712 OK / 0 skip；CI 712（3 skip）。
+5. **重建产物（15:05 最终，自签）**：`NetOps.exe` 8,555,968 B；`NetOpsCLI.exe` 8,333,560 B；zip **33,696,808 B** / SHA256 `acf9439aea581f771e6eeb7d9edaed6722e13df91a55f76c23006cefc2ddd3f6`；Setup **29,727,136 B** / SHA256 `a5f5e742591defc986b544969a766364d3863aa0d25dc1c2f8a55f829b14c651`；zip entries 1404（含 CLI、`dev-signing/` 证书+README+`install-dev-cert.ps1`/`uninstall-dev-cert.ps1`）；`SHA256SUMS.txt` 已更新。14:55 中间版（c3b455a3…/3a6ec978…）已被 15:05 版取代。
+6. **git**：本地新提交 + `v0.1.0` tag 重新指向；无远端，托管 CI 未实跑。
+
+本轮新增/改动文件：`packaging/dev-signing/`（新：cer + README）、`scripts/install-dev-cert.ps1`、`scripts/uninstall-dev-cert.ps1`、`scripts/new-dev-cert.ps1`（新）、`build_dist.ps1`、`scripts/coverage.ps1`、`netops/tests/test_capture_live.py`、`netops/tests/test_signing_assets.py`（新）、`packaging/使用说明.txt`、`packaging/安装说明.txt`、`netops/README.md`、`HANDOVER.md`、`dist/*`（重建签名产物）、`artifacts/*`、`netops/config.json` 等测试运行态不提交。
 
 
 
