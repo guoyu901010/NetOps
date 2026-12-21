@@ -1,7 +1,7 @@
 # NetOps 交接文档（HANDOVER）
 
-> 面向接手的下一个 AGENT / 维护者。最后更新：2026-12-21 17:05（Asia/Shanghai）
-> 当前状态：**全量测试 714 项通过（33 个测试文件，本地与本地 CI 均 0 skip；硬件 sniff 已子进程隔离）；源代码覆盖率 80%（门槛 75%，11,015 语句 / 2,236 未覆盖，line-rate 0.7970）；打包版自检 8 项通过；`gui/app.py` 已拆分为 widgets + 6 个页面 mixin（603 行核心）；大 pcap 自动 raw 快速路径（100k 包 22.3s → 约 1.0s）；发行物 `dist\NetOps-v0.1.0-win64.zip` + `dist\NetOps-Setup.exe` 已重建，含 **`NetOpsCLI.exe`** 控制台 CLI，并已用自签开发证书 `CN=NetOps Local Code Signing` 签名；本机已将该证书导入 CurrentUser Root + TrustedPublisher，三个 exe 当前状态 **`Valid`**（其他机器需自行信任；对外商业受信证书仍缺）；版本已改为单一来源；已推送私有 GitHub 仓库 `guoyu901010/NetOps`（main + `v0.1.0` tag），**GitHub 托管 Actions 已实跑并通过**（`windows-latest`, run 50765477852, `Ran 714 tests — OK (skipped=4)`；2 项安装器产物测试因无 dist 跳过 + 2 项无 Npcap 硬件 sniff 跳过）；真实打包 exe 的可见桌面验收已完成部分（向导自动弹出+截图、主界面、关闭到托盘、托盘恢复/退出；CUA 截图/点击 Tk 按钮受限，见 §19）。**
+> 面向接手的下一个 AGENT / 维护者。最后更新：2026-12-21 20:20（Asia/Shanghai）
+> 当前状态：**全量测试 714 项通过（33 个测试文件，本地与本地 CI 均 0 skip；硬件 sniff 已子进程隔离）；源代码覆盖率 80%（门槛 75%，11,015 语句 / 2,236 未覆盖，line-rate 0.7970）；打包版自检 8 项通过；`gui/app.py` 已拆分为 widgets + 6 个页面 mixin（603 行核心）；大 pcap 自动 raw 快速路径（100k 包 22.3s → 约 1.0s）；发行物 `dist\NetOps-v0.1.0-win64.zip` + `dist\NetOps-Setup.exe` 已重建，含 **`NetOpsCLI.exe`** 控制台 CLI，并已用自签开发证书 `CN=NetOps Local Code Signing` 签名；本机已将该证书导入 CurrentUser Root + TrustedPublisher，三个 exe 当前状态 **`Valid`**（其他机器需自行信任；对外商业受信证书仍缺）；版本已改为单一来源；已开源（MIT）推送 GitHub 公开仓库 `guoyu901010/NetOps`（main + `v0.1.0` tag），**GitHub 托管 Actions 已实跑并通过**（`windows-latest`, run 50765477852, `Ran 714 tests — OK (skipped=4)`；2 项安装器产物测试因无 dist 跳过 + 2 项无 Npcap 硬件 sniff 跳过）；真实打包 exe 的可见桌面验收已完成部分（向导自动弹出+截图、主界面、关闭到托盘、托盘恢复/退出；CUA 截图/点击 Tk 按钮受限，见 §19）。**
 
 ---
 
@@ -575,7 +575,7 @@ NetOps/
 2. **Run 1（434b5fe）失败**：`Ran 714 tests ... FAILED (errors=3, skipped=4)`。只有托管 runner 暴露的问题：3 个 IPv6 pcap 测试用 `Ether()` 未给 MAC，scapy 在无 Npcap 的 runner 上把 `conf.iface` 解析为不存在的 `Microsoft Loopback Adapter` → `ValueError: While building field 'src': Interface 'Microsoft Loopback Adapter' not found !`。修复（51f4673）：`_ipv6_dns_pair()` 与 `test_fallback_ipv6_extension_header_aaaa_dns` 的 `Ether` 显式 `src/dst`；本地用 mock 破坏 `resolve_iface` 复现并验证通过。
 3. **Run 2（51f4673）测试绿但 job 红**：`Ran 714 tests in 29.098s — OK (skipped=4)`，coverage/CLI/doctor 全部通过；3 个 `actions/upload-artifact@v4` 步骤报 `Failed to CreateArtifact: Artifact storage quota has been hit`（账号 artifact 存储配额，非代码问题）。修复（8523f5f）：3 个 upload 步骤加 `continue-on-error: true`（覆盖率仍由 coverage.ps1 打印到 job log；配额恢复后自动可传）。
 4. **Run 3（8523f5f）全绿**：`https://github.com/guoyu901010/NetOps/actions/runs/50765477852` → **success**；全部步骤成功；`Ran 714 tests in 33.523s — OK (skipped=4)`（2 项安装器产物测试无 dist + 2 项无 Npcap 的硬件 sniff 跳过）；coverage XML/HTML、doctor.json 已生成；upload 步骤因配额仍记录错误但不再阻断 job。
-5. **说明**：仓库是 private；`v0.1.0` tag 需在本次文档提交后重新指向并强制推送（见最终提交）；tag push 也会触发一次 Actions。仓库内容为当前 HEAD 全部源码/文档/测试（dist/artifacts/logs 按 .gitignore 不提交）；CI 只跑测试/覆盖率/CLI/doctor，不构建安装器（build 依赖 PyInstaller/Inno，且签名证书不在 CI）。
+5. **说明**：仓库创建时为 private；后按用户选择 MIT 公开（§22）。`v0.1.0` tag 已指向最终提交并强制推送；tag push 也会触发一次 Actions。仓库内容为当前 HEAD 全部源码/文档/测试（dist/artifacts/logs 按 .gitignore 不提交）；CI 只跑测试/覆盖率/CLI/doctor，不构建安装器（build 依赖 PyInstaller/Inno，且签名证书不在 CI）。
 6. **本轮涉及 GitHub 侧变更**：新建私有仓库 `guoyu901010/NetOps`；push main/tag；Actions 运行 5 次（旧 tag 2 次失败/旧 push 失败/2 次主分支失败诊断/最终成功；详见 Actions 页）。
 
 本轮新增/改动文件：`.github/workflows/ci.yml`（upload continue-on-error）、`netops/tests/test_pcap_analyzer.py`（IPv6 测试显式 MAC）、`HANDOVER.md`、`netops/README.md`；GitHub 侧新建私有仓库 + remote。
@@ -596,6 +596,20 @@ NetOps/
 3. **当前剩余**：① 真机 SSH/SNMP/多厂家配置（用户要求最后）；② 对外受信商业证书（需采购/申请，代码侧已就绪）；③ 真实鼠标点击级 GUI 复验（Tk+CUA 限制；引导向导自动弹出/截图/关闭到托盘/托盘恢复退出已实测）。托管 CI 已不再是剩余项。
 
 本轮新增/改动文件：`packaging/CERTIFICATES.md`（新）、`packaging/sign_dist.ps1`（去重复 /fd）、`HANDOVER.md`、`netops/README.md`；tag `v0.1.0` 重新指向最终提交并强制推送。
+
+---
+
+## 22. 2026-12-21 晚：MIT 开源、仓库公开、SignPath 免费签名准备
+
+用户选择 **MIT** 开源协议（用于 SignPath Foundation 免费 OSS 签名路线）。
+
+1. **LICENSE**：新增根 `LICENSE`（MIT，© 2026 guoyu901010）；`netops/README.md` 加「许可」节；根 `README.md`（新）含项目简介、功能、快速开始、文档索引、CI、签名现状、MIT 许可、第三方依赖与隐私说明——满足 SignPath“已发布、有文档”的项目展示面。
+2. **仓库公开**：GitHub `guoyu901010/NetOps` 由 private 改为 public（GitHub API PATCH，用户已明确选择 MIT 并同意公开）。
+3. **公开前脱敏**：`device_running_config.txt` 第 74 行的真实口令哈希替换为 `<REDACTED_DEVICE_HASH>`（保留 `irreversible-cipher` 关键字）；依赖该样例的 122 项解析/合规测试通过。样例仍含内网私有地址与设备名 `NetOps-Lab-SW01`（测试依赖，均为 RFC1918 私网地址；如要彻底匿名可后续整体替换并同步测试）。`netops/logs/`、`config.json`、`inventory.json`、`dist/`、`artifacts/`、`.cowork-temp/` 仍被 `.gitignore` 排除；无 token/私钥入库。
+4. **SignPath 申请准备**：新增 `packaging/SIGNPATH.md`——官方免费 OSS 签名条件（MIT/OSI、公开仓库、活跃维护、已发布、文档、无专有组件、只签自己构建）、当前资格核对表、申请表答案草稿、需维护者提供联系邮箱/条款确认、通过后的 GitHub Actions 接入步骤与示意 workflow（未启用，需 SignPath org/project/policy 与 API token）。**尚未提交申请**（表单为 HubSpot，需维护者联系邮箱与同意 Terms/Code of Conduct）。
+5. **尚未完成**：GitHub Release `v0.1.0` 的创建/资产上传（SignPath 条件之一“已发布”）；SignPath 申请提交与审核；通过后的正式签名 workflow 与新版签名产物。当前 `dist/` 仍是自签开发证书（本机 Valid）；不要宣称已取得 SignPath 签名。
+
+本轮新增/改动文件：`LICENSE`（新）、`README.md`（新）、`packaging/SIGNPATH.md`（新）、`device_running_config.txt`（口令哈希脱敏）、`netops/README.md`（许可节）、`HANDOVER.md`；GitHub 仓库 visibility → public。
 
 
 
