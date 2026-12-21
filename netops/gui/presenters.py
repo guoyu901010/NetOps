@@ -12,6 +12,8 @@ import math
 import re
 from typing import Any
 
+from ..bundle import redact_secrets
+
 CONF_ZH = {"high": "可信度 高", "medium": "可信度 中", "low": "可信度 低"}
 SEV_ZH = {"error": "错误", "warning": "警告", "note": "提示"}
 HIST_STATUS_ZH = {"open": "未处理", "done": "已处理", "ignored": "已忽略"}
@@ -145,7 +147,9 @@ def device_compliance_rows(ev: dict) -> list[tuple[str, str, str, str]]:
     try:
         from ..device.analysis import SEV_ZH
         from ..device.compliance import compliance_detail_text, compliance_findings
-        findings = compliance_findings(ev)
+        # Old incidents may still carry raw SNMP community / SNMPv3 secret lines
+        # in their evidence; never show those verbatim in the GUI.
+        findings = redact_secrets(compliance_findings(ev))
     except Exception:
         return []
     if not isinstance(findings, list):
@@ -197,6 +201,7 @@ def batch_item_summary_text(item: dict) -> str:
     """Multi-line summary + problem list for a selected batch item."""
     if not isinstance(item, dict):
         return ""
+    item = redact_secrets(item)
     lines: list[str] = []
     summary = item.get("summary")
     if summary:
@@ -780,6 +785,7 @@ def retest_lines(incident: dict) -> list[str]:
 def incident_summary_text(incident: dict) -> str:
     """Compact plain-text summary of an incident for the clipboard."""
     inc = incident if isinstance(incident, dict) else {}
+    inc = redact_secrets(inc)
     dec = inc.get("decision") if isinstance(inc.get("decision"), dict) else {}
     conf = fmt_conf(str(dec.get("confidence") or "")) if dec.get("confidence") else "可信度 未知"
     lines = [
@@ -859,6 +865,7 @@ def retest_result_text(result: dict) -> str:
 
 
 def incident_detail_text(inc: dict, path: str, status_label: str = "未处理", note: str = "") -> str:
+    inc = redact_secrets(inc) if isinstance(inc, dict) else {}
     dec = inc.get("decision") or {}
     lines = [
         f"记录编号：{inc.get('id')}",

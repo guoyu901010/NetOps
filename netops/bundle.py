@@ -172,6 +172,255 @@ def _resolve_file(raw: Any, logs_dir: Path) -> Path | None:
     return None
 
 
+# ---------------------------- secret redaction ----------------------------
+#
+# Exported bundles and reports are shared with colleagues, so known secrets
+# must not be copied out verbatim.  The original incident below
+# ``logs/incidents`` is never modified (it stays available locally for
+# diagnosis); every exported copy is produced from a redacted deep copy.
+# Redaction is best-effort and pattern based -- see SECURITY.md and the note
+# written into the README of every bundle.
+
+REDACTED = "<REDACTED>"
+
+_SENSITIVE_KEYS = frozenset({
+    "password", "passwd", "pwd", "passphrase", "secret", "token",
+    "community", "snmp_community", "credential", "credentials",
+    "api_key", "apikey", "access_key", "accesskey",
+    "private_key", "privatekey", "auth_key", "authkey", "priv_key", "privkey",
+    "shared_key", "sharedkey", "shared_secret", "sharedsecret",
+    "secret_key", "secretkey", "pre_shared_key", "pre_shared_secret",
+})
+_SENSITIVE_KEY_SUFFIXES = (
+    "_password", "_passwd", "_pwd", "_passphrase", "_secret", "_token",
+    "_community", "_api_key", "_apikey", "_access_key", "_accesskey",
+    "_private_key", "_privatekey", "_auth_key", "_authkey", "_priv_key",
+    "_privkey", "_shared_key", "_sharedkey", "_shared_secret", "_sharedsecret",
+    "_credential", "_credentials",
+)
+
+# Policy keywords that may follow a standalone ``password`` line without being
+# a secret (e.g. ``password expire 0`` / ``password history record number 0``).
+_PASSWORD_POLICY_HEADS = frozenset({
+    "simple", "cipher", "history", "expire", "expiry", "policy", "complexity",
+    "length", "composition", "min-length", "max-length", "aging", "control",
+    "recovery", "prompt", "attribute", "change", "update", "interval",
+    "management", "secure", "reversible", "irreversible", "irreversible-cipher",
+})
+
+# Config-line rules: replace only the secret token, keeping user names, mode
+# keywords, RO/RW etc. so exported evidence still shows what was found.
+_LINE_SECRET_RULES: list[tuple[re.Pattern[str], str]] = [
+    # Huawei/H3C local user + AAA and Cisco/Ruijie/Junos user credentials.
+    # Patterns are intentionally unanchored: compliance finding details embed
+    # config lines inside prose ("...例如：local-user admin password simple X").
+    (re.compile(r"(?P<pre>\s*local-user\s+\S+\s+password\s+(?:(?:irreversible-cipher|simple|cipher|hash)\s+)?)\S.*$", re.I), r"\g<pre>" + REDACTED),
+    (re.compile(r"(?P<pre>\s*set\s+authentication\s+password\s+(?:(?:simple|cipher)\s+)?)\S.*$", re.I), r"\g<pre>" + REDACTED),
+    (re.compile(r"(?P<pre>\s*username\s+\S+.*?\bpassword\s+(?:\d+\s+)?)\S.*$", re.I), r"\g<pre>" + REDACTED),
+    (re.compile(r"(?P<pre>\s*username\s+\S+.*?\bsecret\s+(?:\d+\s+)?)\S.*$", re.I), r"\g<pre>" + REDACTED),
+    (re.compile(r"(?P<pre>\s*enable\s+password\s+(?:\d+\s+)?)\S.*$", re.I), r"\g<pre>" + REDACTED),
+    (re.compile(r"(?P<pre>\s*enable\s+secret\s+(?:\d+\s+)?)\S.*$", re.I), r"\g<pre>" + REDACTED),
+    # SNMP v1/v2c community strings (Huawei/H3C/Cisco/Ruijie/Junos/generic).
+    (re.compile(r"(?P<pre>\s*(?:(?:undo|no)\s+)?snmp-agent\s+community\s+(?:(?:read|write)\s+)?(?:(?:mib-view|acl)\s+\S+\s+)*(?:(?:cipher|simple)\s+)?)(?P<secret>\S+)(?P<post>.*)$", re.I), r"\g<pre>" + REDACTED + r"\g<post>"),
+    (re.compile(r"(?P<pre>\s*(?:(?:undo|no)\s+)?snmp-server\s+community\s+)(?P<secret>\S+)(?P<post>.*)$", re.I), r"\g<pre>" + REDACTED + r"\g<post>"),
+    (re.compile(r"(?P<pre>\s*(?:(?:undo|no)\s+)?set\s+snmp\s+community\s+)(?P<secret>\S+)(?P<post>.*)$", re.I), r"\g<pre>" + REDACTED + r"\g<post>"),
+    (re.compile(r"(?P<pre>\s*(?:(?:undo|no)\s+)?snmp\s+community\s+)(?P<secret>\S+)(?P<post>.*)$", re.I), r"\g<pre>" + REDACTED + r"\g<post>"),
+    # SNMPv3 USM auth/priv secrets.
+    (re.compile(r"(?P<pre>\b(?:authentication-mode|privacy-mode)\s+\S+\s+(?:(?:cipher|simple)\s+)?)(?P<secret>\S+)", re.I), r"\g<pre>" + REDACTED),
+    (re.compile(r"(?P<pre>\bauth(?:entication)?\s+(?:md5|sha(?:-?\d+)?)\s+)(?P<secret>\S+)", re.I), r"\g<pre>" + REDACTED),
+    (re.compile(r"(?P<pre>\bpriv(?:acy)?\s+(?:des|3des|aes(?:\s+\d+)?)\s+(?:\d+\s+)?)(?P<secret>\S+)", re.I), r"\g<pre>" + REDACTED),
+    # Shared keys / pre-shared keys / NTP keys.
+    (re.compile(r"(?P<pre>\b(?:shared-key|pre-shared-key|key-string|authentication-key|encryption-key|auth-key|priv-key)\s+(?:(?:cipher|simple)\s+)?)(?P<secret>\S+)", re.I), r"\g<pre>" + REDACTED),
+    (re.compile(r"(?P<pre>\b(?:snmp-agent|radius-server|hwtacacs-server|tacacs-server|ntp-service)\b[^\n]*?\b(?:cipher|simple)\s+)(?P<secret>\S+)", re.I), r"\g<pre>" + REDACTED),
+    # Junos password stanzas.
+    (re.compile(r"(?P<pre>\bplain-text-password(?:-value)?\s+)(?P<secret>\S.*)$", re.I), r"\g<pre>" + REDACTED),
+    (re.compile(r"(?P<pre>\bencrypted-password\s+)(?P<secret>\S.*)$", re.I), r"\g<pre>" + REDACTED),
+]
+
+_STANDALONE_PASSWORD_RE = re.compile(
+    r"(?P<pre>\s*password\s+(?:(?:simple|cipher)\s+|\d+\s+)?)(?P<rest>\S.*)$", re.I)
+_GENERIC_COMMUNITY_RE = re.compile(
+    r"(?P<pre>\bcommunity\s+)(?!(?:read|write|cipher|simple|acl|mib-view|view|ro|rw|version|string)\b)(?P<secret>\S+)", re.I)
+_SNMP_VERSION_SECRET_RE = re.compile(r"(?P<pre>\bversion\s+(?:1|2c)\s+)(?P<secret>\S+)", re.I)
+_SNMP_SECURITYNAME_RE = re.compile(r"(?P<pre>\bsecurityname\s+)(?P<secret>\S+)", re.I)
+_INLINE_KV_SECRET_RE = re.compile(
+    r"(?P<pre>\b(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|"
+    r"private[_-]?key|auth[_-]?key|priv[_-]?key|snmp[_-]?community|community)\b[\"']?\s*[=:]\s*)"
+    r"(?P<quote>[\"']?)(?P<secret>[^\s,;\"'}]+)(?P=quote)", re.I)
+_URL_USERINFO_RE = re.compile(r"(?P<pre>\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)(?P<secret>[^@\s/]+)(?P<post>@)", re.I)
+_BARE_USERINFO_RE = re.compile(
+    r"(?P<pre>(?:^|[\s\"'=(])(?P<user>[^/\s:@\"'()]+):)(?P<secret>[^@\s/\"'()]+)(?P<post>@)")
+_SCHEME_LIKE_USERINFO = frozenset({
+    "ssh", "file", "snmp", "http", "https", "socks", "socks5", "socks5h", "socks4",
+    "socks4a", "mailto", "tel", "ftp", "ftps", "ws", "wss", "tcp", "udp", "smb",
+    "ldap", "ldaps", "rtsp", "mstsc", "rdp",
+})
+_PEM_PRIVATE_KEY_RE = re.compile(
+    r"-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----.*?-----END \1-----", re.S)
+
+
+def _norm_key(key: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(key).lower()).strip("_")
+
+
+def _is_sensitive_key(key: Any) -> bool:
+    k = _norm_key(key)
+    return k in _SENSITIVE_KEYS or k.endswith(_SENSITIVE_KEY_SUFFIXES)
+
+
+def _redact_bare_userinfo(m: re.Match[str]) -> str:
+    if m.group("user").lower() in _SCHEME_LIKE_USERINFO:
+        return m.group(0)
+    return m.group("pre") + REDACTED + m.group("post")
+
+
+def _redact_line(line: str) -> str:
+    if not line:
+        return line
+    for pattern, repl in _LINE_SECRET_RULES:
+        line = pattern.sub(repl, line)
+    m = _STANDALONE_PASSWORD_RE.search(line)
+    if m:
+        rest = m.group("rest").strip()
+        head = rest.split(None, 1)[0].lower() if rest else ""
+        if head not in _PASSWORD_POLICY_HEADS:
+            line = line[:m.start()] + m.group("pre") + REDACTED
+    low = line.lower()
+    if "snmp" in low or low.lstrip().startswith("set "):
+        line = _GENERIC_COMMUNITY_RE.sub(lambda mm: mm.group("pre") + REDACTED, line)
+    if "snmp" in low:
+        line = _SNMP_VERSION_SECRET_RE.sub(lambda mm: mm.group("pre") + REDACTED, line)
+        line = _SNMP_SECURITYNAME_RE.sub(lambda mm: mm.group("pre") + REDACTED, line)
+    line = _INLINE_KV_SECRET_RE.sub(
+        lambda mm: mm.group("pre") + mm.group("quote") + REDACTED + mm.group("quote"), line)
+    line = _URL_USERINFO_RE.sub(lambda mm: mm.group("pre") + REDACTED + mm.group("post"), line)
+    line = _BARE_USERINFO_RE.sub(_redact_bare_userinfo, line)
+    return line
+
+
+def redact_text(text: str) -> str:
+    """Redact known secret patterns from free-form text (config, logs, notes)."""
+    if not isinstance(text, str) or not text:
+        return text
+    text = _PEM_PRIVATE_KEY_RE.sub(
+        lambda m: f"-----BEGIN {m.group(1)}-----\n{REDACTED}\n-----END {m.group(1)}-----", text)
+    return "\n".join(_redact_line(line) for line in text.split("\n"))
+
+
+def _blank_value(value: Any) -> tuple[Any, int]:
+    if isinstance(value, dict):
+        out: dict[Any, Any] = {}
+        count = 0
+        for key, item in value.items():
+            blank, n = _blank_value(item)
+            out[key] = blank
+            count += n
+        return out, count
+    if isinstance(value, list):
+        items: list[Any] = []
+        count = 0
+        for item in value:
+            blank, n = _blank_value(item)
+            items.append(blank)
+            count += n
+        return items, count
+    if isinstance(value, tuple):
+        items, count = _blank_value(list(value))
+        return tuple(items), count
+    if value is None:
+        return None, 0
+    return REDACTED, 1
+
+
+def _redact_value(value: Any) -> tuple[Any, int]:
+    if isinstance(value, dict):
+        out: dict[Any, Any] = {}
+        count = 0
+        for key, item in value.items():
+            if _is_sensitive_key(key):
+                blank, n = _blank_value(item)
+                out[key] = blank
+                count += n
+            else:
+                red, n = _redact_value(item)
+                out[key] = red
+                count += n
+        return out, count
+    if isinstance(value, list):
+        items: list[Any] = []
+        count = 0
+        for item in value:
+            red, n = _redact_value(item)
+            items.append(red)
+            count += n
+        return items, count
+    if isinstance(value, tuple):
+        items, count = _redact_value(list(value))
+        return tuple(items), count
+    if isinstance(value, str):
+        new = redact_text(value)
+        return new, (1 if new != value else 0)
+    return value, 0
+
+
+def redact_secrets(value: Any) -> Any:
+    """Return a deep copy of *value* with known secrets replaced by ``<REDACTED>``.
+
+    Sensitive mapping keys (``password`` / ``secret`` / ``community`` /
+    ``token`` ...) are blanked entirely.  Strings everywhere else -- raw
+    config text in ``intent.config``, security line lists, notes, error
+    messages, backup/audit records -- are scrubbed line by line.  Values
+    without known secret patterns are returned unchanged.
+    """
+    return _redact_value(value)[0]
+
+
+def _redact_json_bytes(data: bytes) -> tuple[bytes, int]:
+    """Redact a JSON document stored as bytes; non-JSON falls back to text."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data, 0
+    try:
+        parsed = json.loads(text)
+    except Exception:
+        new = redact_text(text)
+        return (new.encode("utf-8"), 1) if new != text else (data, 0)
+    red, count = _redact_value(parsed)
+    if not count:
+        return data, 0
+    return _json_bytes(red), count
+
+
+def _redact_jsonl(data: bytes) -> tuple[bytes, int]:
+    """Redact newline-delimited JSON records (audit slice) line by line."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data, 0
+    out_lines: list[str] = []
+    count = 0
+    for line in text.splitlines():
+        if not line.strip():
+            out_lines.append(line)
+            continue
+        try:
+            record = json.loads(line)
+        except Exception:
+            new = redact_text(line)
+            if new != line:
+                count += 1
+            out_lines.append(new)
+            continue
+        red, n = _redact_value(record)
+        if n:
+            count += n
+            out_lines.append(json.dumps(red, ensure_ascii=False))
+        else:
+            out_lines.append(line)
+    return ("\n".join(out_lines) + "\n").encode("utf-8"), count
+
+
 # ---------------------------- incident field helpers ----------------------------
 
 
@@ -405,6 +654,15 @@ def _build_readme(
         "抓包附件、执行备份和关联复测记录。可将本压缩包直接发送给同事协助排查：",
         "解压后双击 report.html 即可用浏览器查看完整报告，无需安装 NetOps。",
         "",
+        "脱敏说明",
+        "--------",
+        "为便于对外分享，本诊断包导出副本中的已知敏感值（SNMP community、明文/可逆口令、",
+        "SNMPv3 认证/加密密钥、代理 URL 凭据、备份/审计记录中的同类字段等）已替换为 <REDACTED>；",
+        "原始记录仍保留在本机 NetOps 的 logs/ 目录中，未被修改。",
+        "抓包附件（attachments/pcap/）是原始二进制，未做脱敏，可能包含明文口令、Cookie/token、",
+        "SNMP community 等载荷；分享前请确认接收方可信，或移除该附件。",
+        "脱敏是尽力而为的模式匹配，分享前仍请人工检查。",
+        "",
     ])
     return "\n".join(lines)
 
@@ -442,8 +700,15 @@ def export_bundle(
 
     Returns the path of the newly created ZIP. Existing archives are never
     overwritten (a ``-1`` / ``-2`` suffix is appended instead).
+
+    Known secrets (SNMP communities, plaintext/reversible passwords, SNMPv3
+    auth/priv keys, proxy URL credentials, sensitive dict keys ...) are
+    replaced with ``<REDACTED>`` in every exported copy; the caller's incident
+    dict and the local incident files are not modified.  Raw pcap attachments
+    are copied unchanged (binary payloads cannot be scrubbed).
     """
-    inc: dict[str, Any] = incident if isinstance(incident, dict) else {}
+    raw_inc: dict[str, Any] = incident if isinstance(incident, dict) else {}
+    inc, redact_count = _redact_value(raw_inc)
     logs = Path(logs_dir)
     out = Path(out_dir) if out_dir is not None else logs / "bundles"
     out.mkdir(parents=True, exist_ok=True)
@@ -451,10 +716,10 @@ def export_bundle(
     dec = _decision(inc)
     diagnosis = dec.get("diagnosis") or "未知"
     action = dec.get("action")
-    raw_id = inc.get("id")
+    raw_id = raw_inc.get("id")
     safe_id = _safe_name(raw_id, _FALLBACK_ID)
-    related_ids = _related_ids(inc)
-    linked_ids = _linked_ids(inc)
+    related_ids = _related_ids(raw_inc)
+    linked_ids = _linked_ids(raw_inc)
 
     entries: list[tuple[str, bytes]] = []
     used: set[str] = set()
@@ -489,10 +754,12 @@ def export_bundle(
     audit_bytes, audit_skipped = _collect_audit(logs, linked_ids)
     skipped.extend(audit_skipped)
     if audit_bytes is not None:
+        audit_bytes, n = _redact_jsonl(audit_bytes)
+        redact_count += n
         add("audit/audit.jsonl", audit_bytes)
 
     # 4) pcap attachment (max 200 MB)
-    att_ref = _attachment_ref(inc)
+    att_ref = _attachment_ref(raw_inc)
     if att_ref not in (None, ""):
         raw_text = str(att_ref).replace("\\", "/").rstrip("/")
         raw_base = raw_text.split("/")[-1] if raw_text else ""
@@ -522,7 +789,7 @@ def export_bundle(
 
     # 5) Execution backups referenced by execution / execution_log
     seen_backups: set[Path] = set()
-    for ref in _backup_refs(inc):
+    for ref in _backup_refs(raw_inc):
         if ref in (None, ""):
             continue
         resolved = _resolve_file(ref, logs)
@@ -550,6 +817,8 @@ def export_bundle(
         except OSError as exc:
             skipped.append({"path": arcname, "reason": f"备份文件无法读取: {exc}"})
             continue
+        data, n = _redact_json_bytes(data)
+        redact_count += n
         add(arcname, data)
 
     # 6) Related retest/parent incidents
@@ -568,8 +837,10 @@ def export_bundle(
             skipped.append({"path": f"related/{safe_rid}.json", "reason": f"关联记录无法解析: {rel_err or '不是 JSON 对象'}"})
             continue
         json_arc = _unique_arcname(used, f"related/{safe_rid}.json")
-        add(json_arc, _json_bytes(rel_inc))
-        rel_html, rel_html_err = _render_report(rel_inc)
+        rel_red, n = _redact_value(rel_inc)
+        redact_count += n
+        add(json_arc, _json_bytes(rel_red))
+        rel_html, rel_html_err = _render_report(rel_red)
         if rel_html is not None:
             stem = json_arc[: -len(".json")]
             add(stem + ".html", rel_html.encode("utf-8"))
@@ -578,6 +849,13 @@ def export_bundle(
             skipped.append({"path": stem + ".html", "reason": rel_html_err or "生成关联记录 HTML 失败"})
 
     # 7) Write content, then README (needs the file list), then manifest last.
+    # Redact any secret-looking text in skip reasons as well (they can echo
+    # incident-supplied paths/ids).
+    skipped = [
+        dict(item, reason=redact_text(str(item.get("reason") or "")))
+        if isinstance(item, dict) else item
+        for item in skipped
+    ]
     stamp = _now_stamp()
     base_name = f"NetOps-{safe_id}-bundle-{stamp}"
     target, zf = _open_unique_zip(out, base_name)
@@ -600,6 +878,15 @@ def export_bundle(
             "app_version": __version__,
             "files": files,
             "skipped": skipped,
+            "redaction": {
+                "schema": "netops.redaction.v1",
+                "applied": True,
+                "replacements": redact_count,
+                "replacement_token": REDACTED,
+                "pcap_attachment_redacted": False,
+                "note": "导出副本中的已知敏感值已替换为 <REDACTED>；原始本地记录未修改；"
+                        "抓包附件为原始二进制、未脱敏，可能含明文敏感载荷。",
+            },
         }
         zf.writestr("manifest.json", _json_bytes(manifest))
         zf.close()
@@ -616,4 +903,5 @@ def export_bundle(
     return target
 
 
-__all__ = ["SCHEMA", "MAX_ATTACHMENT_BYTES", "export_bundle"]
+__all__ = ["SCHEMA", "MAX_ATTACHMENT_BYTES", "REDACTED", "export_bundle",
+           "redact_secrets", "redact_text"]

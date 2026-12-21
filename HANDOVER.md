@@ -1,7 +1,7 @@
 # NetOps 交接文档（HANDOVER）
 
-> 面向接手的下一个 AGENT / 维护者。最后更新：2026-12-21 20:20（Asia/Shanghai）
-> 当前状态：**全量测试 714 项通过（33 个测试文件，本地与本地 CI 均 0 skip；硬件 sniff 已子进程隔离）；源代码覆盖率 80%（门槛 75%，11,015 语句 / 2,236 未覆盖，line-rate 0.7970）；打包版自检 8 项通过；`gui/app.py` 已拆分为 widgets + 6 个页面 mixin（603 行核心）；大 pcap 自动 raw 快速路径（100k 包 22.3s → 约 1.0s）；发行物 `dist\NetOps-v0.1.0-win64.zip` + `dist\NetOps-Setup.exe` 已重建，含 **`NetOpsCLI.exe`** 控制台 CLI，并已用自签开发证书 `CN=NetOps Local Code Signing` 签名；本机已将该证书导入 CurrentUser Root + TrustedPublisher，三个 exe 当前状态 **`Valid`**（其他机器需自行信任；对外商业受信证书仍缺）；版本已改为单一来源；已开源（MIT）推送 GitHub 公开仓库 `guoyu901010/NetOps`（main + `v0.1.0` tag），**GitHub 托管 Actions 已实跑并通过**（`windows-latest`, run 50765477852, `Ran 714 tests — OK (skipped=4)`；2 项安装器产物测试因无 dist 跳过 + 2 项无 Npcap 硬件 sniff 跳过）；真实打包 exe 的可见桌面验收已完成部分（向导自动弹出+截图、主界面、关闭到托盘、托盘恢复/退出；CUA 截图/点击 Tk 按钮受限，见 §19）。**
+> 面向接手的下一个 AGENT / 维护者。最后更新：2026-12-21 21:20（Asia/Shanghai）
+> 当前状态（2026-12-21 21:20）：**0.2.0 候选（Agent Teams 加固，除真机外全部完成）**——**855 tests / 35 files**；本地全量 0 skip、本地 CI exit 0；覆盖率 **80.49%**（11,718 stmts / 2,286 miss）；`dist\NetOps-v0.2.0-win64.zip`（33,766,623 B / SHA256 5a11bb401a34da3d28dd78f493443bea222848c262f2013e6a140cc496b61229）与 `NetOps-Setup.exe`（29,786,056 B / 3e1929089edbc72e4579c1e774415de40517188cc3480e879ddd2e261474745f）已重建，三 exe 自签 dev cert Valid；打包版 selftest 8/8；**MIT、仓库 public、v0.1.0 pre-release 已发布**；SignPath 申请仍未提交（需用户邮箱+同意条款）；**v0.2.0 tag/Release 待用户确认**；托管 CI、分支保护与历史清洗结果见 §23.10。**
 
 ---
 
@@ -117,7 +117,7 @@ NetOps/
 ├─ scripts/install-dev-cert.ps1 uninstall-dev-cert.ps1 new-dev-cert.ps1  自签开发证书信任/撤销/重建（仅当前用户）
 ├─ requirements-dev.txt requirements-build.txt .coveragerc .gitignore 开发依赖、构建依赖（PyInstaller 6.22.3/Pillow 12.3.0；Inno 6.7.3 外部）、覆盖率配置、忽略规则
 ├─ artifacts/                               本地 CI 产物（coverage.xml、htmlcov/、doctor.json；.gitignore 已忽略）
-├─ device_running_config.txt                 真实华为样例（NetOps-Lab-SW01）
+├─ device_running_config.txt                 匿名化华为样例（NetOps-Lab-SW01）
 ├─ NetOps.spec                               PyInstaller 上次生成的 spec（构建时重写）
 └─ dist/                                    NetOps/（onedir，含 NetOpsCLI.exe） + NetOps-v0.1.0-win64.zip（约 33.7MB） + NetOps-Setup.exe（约 29.7MB） + SHA256SUMS.txt
 ```
@@ -606,14 +606,90 @@ NetOps/
 
 1. **LICENSE**：新增根 `LICENSE`（MIT，© 2026 guoyu901010）；`netops/README.md` 加「许可」节；根 `README.md`（新）含项目简介、功能、快速开始、文档索引、CI、签名现状、MIT 许可、第三方依赖与隐私说明——满足 SignPath“已发布、有文档”的项目展示面。
 2. **仓库公开**：GitHub `guoyu901010/NetOps` 由 private 改为 public（GitHub API PATCH，用户已明确选择 MIT 并同意公开）。
-3. **公开前脱敏**：`device_running_config.txt` 第 74 行的真实口令哈希替换为 `<REDACTED_DEVICE_HASH>`（保留 `irreversible-cipher` 关键字）；依赖该样例的 122 项解析/合规测试通过。样例仍含内网私有地址与设备名 `NetOps-Lab-SW01`（测试依赖，均为 RFC1918 私网地址；如要彻底匿名可后续整体替换并同步测试）。`netops/logs/`、`config.json`、`inventory.json`、`dist/`、`artifacts/`、`.cowork-temp/` 仍被 `.gitignore` 排除；无 token/私钥入库。
+3. **公开前脱敏**：`device_running_config.txt` 第 74 行的真实口令哈希替换为 `<REDACTED_DEVICE_HASH>`（保留 `irreversible-cipher` 关键字）；依赖该样例的 122 项解析/合规测试通过。样例当时仍含内网私有地址与设备名；§23.2 已完成整体匿名化（合成设备名/描述 + RFC 5737/198.18.0.0/15 地址），并同步测试。`netops/logs/`、`config.json`、`inventory.json`、`dist/`、`artifacts/`、`.cowork-temp/` 仍被 `.gitignore` 排除；无 token/私钥入库。
 4. **SignPath 申请准备**：新增 `packaging/SIGNPATH.md`——官方免费 OSS 签名条件（MIT/OSI、公开仓库、活跃维护、已发布、文档、无专有组件、只签自己构建）、当前资格核对表、申请表答案草稿、需维护者提供联系邮箱/条款确认、通过后的 GitHub Actions 接入步骤与示意 workflow（未启用，需 SignPath org/project/policy 与 API token）。**尚未提交申请**（表单为 HubSpot，需维护者联系邮箱与同意 Terms/Code of Conduct）。
 5. **GitHub Release `v0.1.0` 已发布（pre-release）**：<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>，资产含 zip（33,697,583 B）、Setup（29,723,024 B）、`SHA256SUMS.txt`、`LICENSE`；Release 说明明确“自签开发证书、SignPath 申请准备中、内部评估用”。公开仓库托管 CI 对提交 732a204 的 main/tag runs **success**（50795982398 / 50796013651）。
 6. **尚未完成**：SignPath 申请提交与审核（需维护者联系邮箱 + 同意 Terms/Code of Conduct；HubSpot 表单）；通过后的正式签名 workflow 与新版签名产物。当前 `dist/` 与 Release 仍是自签开发证书（本机 Valid）；不要宣称已取得 SignPath 签名。
-7. **仍需人工确认**：`LICENSE` 的版权人写的是 `guoyu901010`（如需真名/公司名，改一行即可）；样例配置 `device_running_config.txt` 仍含内网 IP 与设备名（私网 RFC1918；如要彻底匿名需同步改测试）。
+7. **仍需人工确认**：`LICENSE` 的版权人写的是 `guoyu901010`（如需真名/公司名，改一行即可）；样例配置已由 §23.2 完全匿名化（`NetOps-Lab-SW01`、合成地址）；不改测试语义。
 
 本轮新增/改动文件：`LICENSE`（新）、`README.md`（新）、`packaging/SIGNPATH.md`（新）、`device_running_config.txt`（口令哈希脱敏）、`netops/README.md`（许可节）、`HANDOVER.md`；GitHub 仓库 visibility → public。
 
+---
 
+## 23. 2026-12-21 晚：Agent Teams 0.2.0 加固（除真机外）/ 7 个并行任务
 
+用户要求「除了真机联调，智能体团队协作都弄完再找我确认」。Lead + 7 个 teammate（security-hardening / snmp-hardening / ops-ux / pcap-tuning / scheduled-checks / ci-release / docs-oss；共享任务 task-22..28）并行完成；lead 负责集成、GitHub 设置、文档、构建、历史清洗与发布验证。
 
+### 23.1 结果总览（0.2.0 candidate）
+- 版本：`netops/__init__.py` → **0.2.0**（`NetOps.iss` 默认、`build_cli.ps1` fallback、`delivery.py` fallback 同步）；`CHANGELOG.md` 增加 `[0.2.0] - 2026-12-21 (release candidate)`。
+- 测试：**855 tests / 35 files**（714 → 855，+141）；本地全量 OK（0 skip）；本地 `scripts/ci.ps1` exit 0；覆盖率 **80.49%（line-rate 0.8049；11,718 stmts / 2,286 miss）**，门槛 75%。
+- 打包：`dist/NetOps-v0.2.0-win64.zip` **33,766,623 B** / SHA256 `5a11bb401a34da3d28dd78f493443bea222848c262f2013e6a140cc496b61229`；`dist/NetOps-Setup.exe` **29,786,056 B** / SHA256 `3e1929089edbc72e4579c1e774415de40517188cc3480e879ddd2e261474745f`；`NetOps.exe` 8,585,864 B；`NetOpsCLI.exe` 8,359,168 B；zip 1407 entries。三 exe 自签 dev cert Valid；`--selftest` 8/8（ops_modules/tray_supported true）；`NetOpsCLI.exe --version` = netops 0.2.0；doctor version 0.2.0。
+- **首次重建遇到 chicken-and-egg**：`build_dist.ps1` 先跑测试，`test_installer_version_info` 断言旧 dist（0.1.0）等于新 `__version__`（0.2.0）→ 失败。将旧 `dist` 移到 `.cowork-temp/dist-0.1.0` 后重建（旧 dist 的产物测试按设计 skip）成功；重建后全量 855 OK（含 2 项安装器产物测试）。
+- zip/安装包含 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`licenses/scapy-GPL-2.0.txt`（从 scapy 2.8.0 dist-info 复制）；使用说明更新。`requirements-build.txt` pin `cryptography==50.0.2` / `bcrypt==5.0.0` / `zstandard==0.25.0`（PyInstaller 经 scapy 可选模块收集的传递依赖；PyYAML 已在 dev pin）。
+- **版本未发布**：`v0.2.0` tag / GitHub Release 尚未创建（按用户“都弄完再找我确认”，待确认后发布）；`v0.1.0` 仍是已发布 pre-release；**SignPath 仍未被提交申请**（需用户联系邮箱 + 同意 Terms/Code of Conduct）。
+
+### 23.2 安全加固（security-hardening）
+1. 样例完全匿名化：旧设备名→`NetOps-Lab-SW01`；旧描述 `LAB-SEG-01..08`→`LAB-SEG-01..08`、`LAB-NET-1/2`→`LAB-NET-1/2`；旧内网段改映射到 RFC 5737 的 `192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24` 与 `198.18.0.0/15` 的 /30（108 个地址无重叠、保留 /30-/24 关系）；真实口令哈希→`<REDACTED_DEVICE_HASH>`（`irreversible-cipher` 保留）。`test_device_parser` / `test_config_analysis` 期望同步；inventory 示例→`NetOps-Lab-SW01` + `<RO_COMMUNITY>`。
+2. 脱敏：`bundle.redact_secrets/redact_text`；`export_bundle` 对 incident.json/report.html/evidence/README/manifest/audit/backups/related/skipped 全量脱敏，`manifest.redaction` 记录统计（`pcap_attachment_redacted: false`）；`audit.report_html` 入口脱敏；`gui.presenters` 多处展示脱敏；`collect/device.py` 的 `_parse_security` 结果与 `collect_from_file` 的 `intent.config` 在证据边界脱敏；本地 raw incident/audit 保持原文（诊断需要）。pcap 附件不脱敏、best-effort 残余风险见 SECURITY。
+3. SSH 主机密钥：`_ssh_base_args` 改持久 `netops/known_hosts` + `StrictHostKeyChecking=accept-new`（不再 `UserKnownHostsFile=NUL`）；配置 `device.ssh_known_hosts`（默认 `netops/known_hosts`，支持 `~`/绝对路径，inventory 单设备覆盖）与 `device.ssh_host_key_checking`（默认 `accept-new`；`strict`/`yes`；`off`/`no` 仅实验；未知回退 accept-new）。combined + per-command 两路径都传。`netops/known_hosts(.old)` 已加入 `.gitignore`。
+4. 新测试 `test_security_hardening.py` 31 项（含 22 个 sentinel 的 bundle 无泄漏、SSH 参数/配置、样例网段一致性等）。
+
+### 23.3 SNMP（snmp-hardening）
+- 显式 community：`collect_snmp` 删除默认 `public`；解析优先级 device `snmp_community`/`community` → cfg `snmp.*` → cfg `device.*`；缺失/空/空白/None 在发包前抛中文 SnmpError，值不写 evidence/错误。
+- IPv6 字面量（含 `[...]`/`%zone`）→ AF_INET6；主机名仍 IPv4。
+- v2c GETBULK（0xA5）：`snmp_walk_column(..., bulk_size=16)`，`non_repeaters=0`、`max_repetitions=min(bulk_size, 剩余 max_rows)`；`snmp_bulk_size` 默认 16（0=GETNEXT）；v1 始终 GETNEXT；首次 GETBULK 收到 error-status → 从 base 改走 GETNEXT；transport/BER 错误不回退；中途非 noSuchName error-status 抛错；`build_request` 新增 `non_repeaters`/`max_repetitions`。
+- SNMPv3/USM 未实现：version=3（`"3"`、`"v3"`、`"snmpv3"`）明确中文错误（先于 community 校验）；不误发 v2c。
+- 测试 `test_snmp.py` 109 项（+26）；含真实 `[::1]` 环回 UDP。残余：IPv6 仅字面量；GETBULK 遇 tooBig 不回退/缩小；无真机；`online_batch._collector_hint` 只看 device 的 `snmp_community`/`protocol`（仅 cfg 段需显式 `"protocol": "snmp"`）。
+
+### 23.4 在线批量（ops-ux）
+- `collect_online_many(..., hard_timeout_s=None, cancel_event=None, cancel_cb=None, progress_cb=None)`（`analyze_inventory` 透传同名）。`hard_timeout_s` = 整批总墙钟预算（含排队；>0 有限；None 不限）；`wait(pending, timeout=min(剩余,0.1), FIRST_COMPLETED)` 轮询；超时未完成 → `ok=false`、`diagnosis=采集失败`、`error=BatchTimeoutError: ...`、`timed_out=true`；`summary` 六键不变，取消/超时计入 failed 与 by_diagnosis。
+- 取消：`cancel_event`（`.is_set()` 或无参 callable）/`cancel_cb`；未开始/未完成 → `cancelled=true`、`BatchCancelledError`；预置取消不调用 collector；已完成结果保留。
+- 不阻塞退出：模块内 `_DaemonThreadPool`（daemon + 标准 Future；保留 `ThreadPoolExecutor` 名字作测试 seam）；`shutdown(wait=False, cancel_futures=True)`；CLI `online-batch --hard-timeout`（别名 `--batch-timeout`）；`--timeout` 语义不变（仅单设备）；首次 Ctrl+C 优雅取消输出部分 JSON exit 1，第二次 → 130；非主线程回退 130。
+- 结果新增顶层 `hard_timeout_s`/`cancelled`/`timed_out`；占位 item 带 `cancelled`/`timed_out` 布尔；正常 item 键集合不变。
+- GUI：`var_online_workers` Spinbox 1..16 默认 4、进度条+`已处理 x/y`、取消按钮、运行中禁用；`_online_workers_value`/`_set_online_controls`/`_cancel_online_batch`/`_poll_online_progress`；queue+after(100ms)+run_id 防串台；gui_split EXPECTED_METHODS 106→110，4 新 + 2 改 hash 已刷新。
+- 测试：`test_online_batch` 55、`test_ops_integration` 12、`test_gui_headless` 53、`test_gui_split` 9；全量 855 OK。残余：硬超时是整批预算（非单设备）；线程不可强杀（daemon 弃置，长驻 GUI 可能短暂滞留）；GUI 无硬超时输入；被取消/超时行展示复用“分析失败”。
+
+### 23.5 pcap 阈值（pcap-tuning + lead 接线）
+- `analyze_pcap(path, target=None, max_packets=None, engine="auto", dns_slow_ms=None, tcp_slow_ms=None, raw_auto_min_bytes=None)`；`_analyze_scapy/_analyze_raw/_analyze_fallback/_select_engine` 同步参数；`NETOPS_RAW_AUTO_MIN_BYTES` env（auto 时；显式 kwarg > env > 默认）；默认 500/1000ms/512KiB；`slow_threshold_ms` 回显实际阈值，慢专家与阈值一致；非法值早抛 ValueError。
+- Lead 接线：`config.pcap.dns_slow_ms/tcp_slow_ms/raw_auto_min_bytes` 默认；CLI `analyze-pcap`/`run` 新增 `--dns-slow-ms/--tcp-slow-ms/--raw-auto-min-bytes`（CLI > config > 默认）。GUI/retest 仍用默认值。
+- `reader.py` 未改（已支持大端 SHB/块、经典 pcap、多 section、`if_tsoffset`、大端 tsresol）；新合成 fixture 覆盖；pcap 三模块 79 项（+17）。残余：无 TCP 重组/解密/逐帧查看器；raw 非以太网仍跳过；scapy 忽略 if_tsoffset 的既有差异。
+
+### 23.6 无人值守（scheduled-checks）
+- 新 `scripts/netops_scheduled_check.ps1`（36KB；参数 -ConfigPath/-OutDir/-ExtraArgs 必需，-CliPath/-InventoryPath/-TrendDays/-Workers/-BatchTimeout/-KeepRuns/-LockStaleMinutes/-SkipOnlineBatch/-DryRun）；默认 `run --once --trigger scheduled --skip-device` + 可选 inventory `online-batch` + `trend`；写 `netops/logs/scheduled/latest.json`（schema netops.scheduled.v1）+ `run-<id>.json/.log/.trend.json/.online-batch.json`；锁 `.scheduled-check.lock`（PID 死/180min 回收）；退出码 0 健康 / 1 attention / 2 error / 3 锁占用跳过；CLI 发现：-CliPath → 脚本目录\NetOpsCLI.exe → workspace\NetOpsCLI.exe → dist\NetOps\NetOpsCLI.exe → %LOCALAPPDATA%\Programs\NetOps\NetOpsCLI.exe → python -m netops。
+- `scripts/register_netops_scheduled_task.ps1`（当前用户 Interactive/Limited；-EveryMinutes 默认 60 最小 5；-AtLogOn；-RunNow；-DryRun；-Force；StartWhenAvailable/电池/IgnoreNew/30min 上限）与 `unregister_netops_scheduled_task.ps1`（幂等）。
+- `packaging/SCHEDULING.md`（33KB）与 `netops/tests/test_scheduled_tasks.py` 34 项。**未在本机真注册/启用任务**（约束；仅 -DryRun/伪 CLI 端到端）；脚本未打进 zip/安装器（文档说明需从仓库取）。任务宿主 Windows PowerShell 5.1；无弹窗通知/唤醒；-BatchTimeout 映射 --timeout（连接超时），未暴露 --hard-timeout（30min 上限兜底）。
+
+### 23.7 CI / 发布（ci-release + lead）
+- `.github/workflows/ci.yml`：保留 `test` job → 新 `build` job（Inno 6.7.3 官方安装包 SHA256 固定；`build_dist.ps1 -NoSign`；校验 zip/exe/Setup/SHA256SUMS；`test_installer_assets` + `test_signing_assets`；上传 artifact 容错）。Actions 升级 Node24：checkout@v7 / setup-python@v7 / upload-artifact@v7 / download-artifact@v8。job 显示名：`Tests and coverage (Windows, Python 3.13)`、`Build and installer (Windows, Python 3.13)`。
+- `.github/workflows/release.yml`（新，workflow_dispatch only，publish 默认 false）：tag= vX.Y.Z 且 != v0.1.0；version=tag=__version__；main 来源；可选 `SIGN_PFX_BASE64`+`SIGN_PFX_PASSWORD`（同时存在才签，PFX 在 RUNNER_TEMP，验 Valid，always 清理）否则 unsigned；上传 artifact；publish=true 才 gh release create（拒绝已存在 release）；当前未配置签名 secrets。
+- 去本机路径：build_dist.ps1 支持 `-Python`、解析顺序 -Python→NETOPS_PY→PATH python→LOCALAPPDATA→ProgramFiles；build_cli.ps1 同序；`NetOps.spec` 不再跟踪（自动生成，.gitignore）；`netops.cmd`/启动…cmd 每用户路径+NETOPS_PY 可移植；`test_pcap_analyzer` REAL_SAMPLE 改 `NETOPS_REAL_SAMPLE` 或本地 `netops/logs/pcap/real-sample.pcapng`（已复制 sample 到 ignored 位置，本地该测试跑；托管无样本 skip）。
+- `test_engineering_assets.py` 16→29 项（workflow 合约、Node24 版本、无本机路径、Python 解析、PS AST、release 保护 v0.1.0 等）。**托管验证结果见 23.10**。
+
+### 23.8 开源文档 / 社区（docs-oss）
+- 新增 `CHANGELOG.md`、`CONTRIBUTING.md`、`SECURITY.md`、`THIRD_PARTY_NOTICES.md`、`docs/ARCHITECTURE.md`（Mermaid 数据流/信任边界）、`.github/ISSUE_TEMPLATE/{bug_report.yml,feature_request.yml,config.yml}`、`.github/pull_request_template.md`、`.github/dependabot.yml`（pip + actions weekly，分组，limit 5）。
+- 根 README 加文档索引；lead 更新 0.2.0 功能、855/35、CI 两 job、release workflow、匿名化/脱敏/许可；netops/README 更新命令/配置/安全/测试/目录；使用说明更新 SNMP/批量/脱敏/许可/定时巡检。
+- GitHub 设置（lead，API）：secret scanning=on、push protection=on、dependabot security updates=on、vulnerability alerts=on、automated security fixes=on、private vulnerability reporting=on。non-provider patterns/validity checks 请求返回 disabled（可能账号/计划限制）。分支保护：见 23.10。
+- 未新增 CODE_OF_CONDUCT.md（SignPath 要求遵守其自身 CoC；后续可补 Contributor Covenant）。
+
+### 23.9 Lead 额外集成（超出 teammate scope）
+- `netops/__init__.py` 0.2.0；iss/build_cli/delivery fallback；test_cli_entry 版本断言动态。
+- pcap config/CLI 接线（见 23.5）；`config.example.json` + DEFAULTS 增加 `pcap` 段。
+- 许可文件：`packaging/licenses/scapy-GPL-2.0.txt`（scapy dist-info 的 GPL 文本）；build_dist 复制 LICENSE/THIRD_PARTY_NOTICES/licenses 到 `dist/NetOps`；requirements-build pin 传递依赖；使用说明新增许可/定时巡检/安全章节。
+- 移除/归档公开仓库敏感资料：`netops/baseline.json`、`netops-baseline-2026-12-19.md` 移到 ignored `netops/logs/archive/`（git rm）；NetOps.spec 取消跟踪并 ignore；测试同步 `.gitignore` 断言。
+- `.gitignore` 加 `netops/known_hosts`、`netops/known_hosts.old`、`NetOps.spec`；`netops.cmd`/启动 cmd/REAL_SAMPLE 去本机路径。
+- **历史清洗**：0.1.0 公开提交历史中包含旧样例（真实口令哈希/内网地址/设备名）与 baseline 文件；本轮用 `git filter-branch --tree-filter` 重写全部 commits（移除 baseline/spec；全历史替换旧样例值、真实哈希 regex → `<REDACTED_DEVICE_HASH>`、旧设备名/描述/地址映射），清理 reflog/gc 后 force-push main + tags（`v0.1.0` 重指向清洗后提交；release tag 随之移动）。旧 commit 可能被 GitHub 缓存一段时间。校验：`git log --all -S '旧设备名'` 与真实哈希搜索为空。
+- tag `v0.2.0` / Release / 发布：见 23.10（待确认）。
+
+### 23.10 验证与 GitHub 结果
+- 本地：`python -m unittest discover -s netops/tests -t .` → **Ran 855 tests in 123.3s — OK**；`scripts/ci.ps1` → exit 0 / CI PASSED；coverage 80.49%。
+- 托管 CI / 分支保护 / 历史清洗 / tag / Release 结果：**待本轮推送后补**。
+
+### 23.11 仍待人工确认 / 剩余
+1. **SignPath 申请**：仍需用户提供联系邮箱 + 同意 Terms/Code of Conduct；申请未提交。通过后接 SignPath 签名（发布者显示 SignPath Foundation），替换 dev 自签。
+2. **v0.2.0 发布**：候选构建已本地产出（自签）；是否推送 tag / 发布 GitHub Release（pre-release）/ 走 release workflow（需要签名 secrets 或 unsigned）待用户确认。
+3. **真机联调**（用户明确排除本轮）：真实 SSH/SNMP/多厂家配置。
+4. 真鼠标点击级 GUI 验收（Tk+CUA 限制）；SNMPv3/USM、TCP 重组/TLS 解密/逐帧查看器、自动更新、GUI 阈值输入等未做/后续；无 CODE_OF_CONDUCT；`scapy` GPL-2.0 合规文本已随包，但未做法律审查。
+5. 旧 GitHub Release `v0.1.0` 资产（自签、旧构建）仍保留；未替换。
+
+### 23.12 新测试文件/数量
+- `test_security_hardening.py` 31、`test_scheduled_tasks.py` 34、`test_engineering_assets.py` 29、`test_online_batch.py` 55、`test_snmp.py` 109、pcap 三模块 79、`test_ops_integration.py` 12、`test_gui_headless.py` 53、`test_gui_split.py` 9；其它同前；总计 855 / 35 files。

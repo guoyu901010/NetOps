@@ -843,6 +843,316 @@ class AnalyzeInventoryTests(_TmpCase):
         self.assertFalse((self.tmp / "logs").exists())
 
 
+class HardTimeoutTests(_TmpCase):
+    """True batch wall-clock bound: hung collectors must not block the caller."""
+
+    def test_hard_timeout_marks_unfinished_devices_and_returns_promptly(self):
+        release = threading.Event()
+
+        def collect(dev, cfg):
+            if dev["name"] == "FAST":
+                return _dev_evidence(device="FAST", host=dev["host"])
+            release.wait(30)
+            return _dev_evidence(device=dev["name"], host=dev["host"])
+
+        devices = [
+            {"name": "HANG1", "host": "192.0.2.1", "user": "ro"},
+            {"name": "FAST", "host": "192.0.2.2", "user": "ro"},
+            {"name": "HANG2", "host": "192.0.2.3", "user": "ro"},
+        ]
+        events: list[tuple] = []
+        t0 = time.monotonic()
+        try:
+            res = collect_online_many(
+                devices, self.cfg, workers=2, hard_timeout_s=0.5,
+                progress_cb=lambda d, t, i: events.append((d, t, i)),
+                collect_fn=collect,
+            )
+        finally:
+            release.set()
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 5.0, "hard timeout must not wait for hung collectors")
+        self.assertEqual([it["name"] for it in res["items"]], ["HANG1", "FAST", "HANG2"])
+        self.assertEqual([it["ok"] for it in res["items"]], [False, True, False])
+        self.assertEqual([bool(it.get("timed_out")) for it in res["items"]],
+                         [True, False, True])
+        self.assertEqual(res["hard_timeout_s"], 0.5)
+        self.assertEqual(res["timed_out"], 2)
+        self.assertEqual(res["cancelled"], 0)
+        hang = res["items"][0]
+        self.assertEqual(hang["diagnosis"], "采集失败")
+        self.assertIn("BatchTimeoutError", hang["error"])
+        self.assertIn("批次硬超时", hang["error"])
+        self.assertIn("0.5", hang["error"])
+        self.assertEqual(hang["summary"], f"采集失败：{hang['error']}")
+        self.assertEqual(hang["problems"], [{
+            "severity": "error", "item": "采集失败", "detail": hang["error"],
+        }])
+        self.assertEqual(hang["file"], "HANG1")
+        self.assertEqual(hang["host"], "192.0.2.1")
+        self.assertNotIn("cancelled", hang)
+        self.assertIsNone(hang["decision"])
+        self.assertIsNone(hang["evidence"])
+        self.assertEqual(res["summary"], {
+            "total": 3, "ok": 1, "failed": 2, "healthy": 1, "faults": 2,
+            "by_diagnosis": {"采集失败": 2, "正常": 1},
+        })
+        # progress: leading (0,total,None) + one event per device, last done == total
+        self.assertEqual(len(events), 4)
+        self.assertEqual(events[0], (0, 3, None))
+        self.assertEqual([e[0] for e in events[1:]], [1, 2, 3])
+        self.assertTrue(all(e[1] == 3 for e in events))
+        self.assertEqual({id(e[2]) for e in events[1:]}, {id(it) for it in res["items"]})
+
+    def test_all_hung_devices_time_out_in_input_order(self):
+        release = threading.Event()
+        calls: list[str] = []
+        lock = threading.Lock()
+
+        def collect(dev, cfg):
+            with lock:
+                calls.append(dev["name"])
+            release.wait(30)
+            return _dev_evidence(device=dev["name"], host=dev["host"])
+
+        t0 = time.monotonic()
+        try:
+            res = collect_online_many(self._devs(4), self.cfg, workers=2,
+                                      hard_timeout_s=0.25, collect_fn=collect)
+        finally:
+            release.set()
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 4.0)
+        self.assertEqual([it["name"] for it in res["items"]], ["D1", "D2", "D3", "D4"])
+        self.assertTrue(all(it["ok"] is False for it in res["items"]))
+        self.assertTrue(all(it.get("timed_out") is True for it in res["items"]))
+        self.assertEqual(res["timed_out"], 4)
+        self.assertEqual(res["summary"]["ok"], 0)
+        self.assertEqual(res["summary"]["failed"], 4)
+        self.assertEqual(res["summary"]["by_diagnosis"], {"采集失败": 4})
+        self.assertLessEqual(len(calls), 2, "at most one collection per worker may start")
+
+    def test_invalid_hard_timeout_raises_value_error(self):
+        must_not_run = mock.Mock(side_effect=AssertionError("collector must not run"))
+        for bad in (0, -1, -0.5, "abc", float("nan"), float("inf")):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError) as cm:
+                    collect_online_many(self._devs(1), self.cfg, hard_timeout_s=bad,
+                                        collect_fn=must_not_run)
+                self.assertIn("hard_timeout_s", str(cm.exception))
+        must_not_run.assert_not_called()
+        inv = _write_json(self.tmp / "inventory.json",
+                          {"devices": [{"name": "A", "host": "192.0.2.1"}]})
+        with self.assertRaises(ValueError):
+            analyze_inventory(_cfg(inv), hard_timeout_s=0,
+                              collect_fn=lambda d, c: _dev_evidence())
+
+    def test_hard_timeout_does_not_change_soft_timeout_semantics(self):
+        seen: list[float] = []
+
+        def collect(dev, cfg):
+            seen.append(cfg["device"]["ssh_timeout_s"])
+            return _dev_evidence(device=dev["name"], host=dev["host"])
+
+        res = collect_online_many(self._devs(1), self.cfg, timeout_s=1.25,
+                                  hard_timeout_s=5.0, collect_fn=collect)
+        self.assertEqual(seen, [1.25])
+        self.assertEqual(res["hard_timeout_s"], 5.0)
+        self.assertEqual(res["timed_out"], 0)
+        self.assertTrue(res["items"][0]["ok"])
+
+
+class CancellationProgressTests(_TmpCase):
+    """cancel_event / cancel_cb, cancelled placeholders and progress callbacks."""
+
+    def test_cancel_event_set_before_start_skips_collectors(self):
+        cancel = threading.Event()
+        cancel.set()
+        calls: list[str] = []
+        events: list[tuple] = []
+
+        def collect(dev, cfg):
+            calls.append(dev["name"])
+            return _dev_evidence(device=dev["name"], host=dev["host"])
+
+        res = collect_online_many(
+            self._devs(3), self.cfg, workers=2, cancel_event=cancel,
+            progress_cb=lambda d, t, i: events.append((d, t, i)),
+            collect_fn=collect,
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual([it["name"] for it in res["items"]], ["D1", "D2", "D3"])
+        self.assertTrue(all(it["ok"] is False for it in res["items"]))
+        self.assertTrue(all(it.get("cancelled") is True for it in res["items"]))
+        self.assertTrue(all("timed_out" not in it for it in res["items"]))
+        self.assertEqual([it["diagnosis"] for it in res["items"]], ["采集失败"] * 3)
+        for item in res["items"]:
+            self.assertIn("BatchCancelledError", item["error"])
+            self.assertIn("已取消", item["error"])
+            self.assertTrue(item["summary"].startswith("采集失败："))
+            self.assertIsNone(item["evidence"])
+        self.assertEqual(res["cancelled"], 3)
+        self.assertEqual(res["timed_out"], 0)
+        self.assertIsNone(res["hard_timeout_s"])
+        self.assertEqual(res["summary"], {
+            "total": 3, "ok": 0, "failed": 3, "healthy": 0, "faults": 3,
+            "by_diagnosis": {"采集失败": 3},
+        })
+        self.assertEqual(len(events), 4)
+        self.assertEqual(events[0], (0, 3, None))
+        self.assertEqual([e[0] for e in events[1:]], [1, 2, 3])
+        self.assertEqual({id(e[2]) for e in events[1:]}, {id(it) for it in res["items"]})
+
+    def test_cancel_from_progress_callback_marks_rest_cancelled(self):
+        cancel = threading.Event()
+        calls: list[str] = []
+
+        def collect(dev, cfg):
+            calls.append(dev["name"])
+            if dev["name"] != "D1":
+                # Slow enough that the scheduler has already handled D1 and the
+                # cancellation callback before this device could finish.
+                time.sleep(0.15)
+            return _dev_evidence(device=dev["name"], host=dev["host"])
+
+        def progress(done, total, item):
+            if done == 1:
+                cancel.set()
+
+        res = collect_online_many(self._devs(4), self.cfg, workers=1,
+                                  cancel_event=cancel, progress_cb=progress,
+                                  collect_fn=collect)
+        # D1 finished before the cancel; at most D2 (already handed to the single
+        # worker) may have started, and it is still reported as cancelled.
+        self.assertEqual(calls[0], "D1")
+        self.assertLessEqual(set(calls), {"D1", "D2"})
+        self.assertEqual([it["name"] for it in res["items"]], ["D1", "D2", "D3", "D4"])
+        self.assertEqual([it["ok"] for it in res["items"]], [True, False, False, False])
+        self.assertEqual([bool(it.get("cancelled")) for it in res["items"]],
+                         [False, True, True, True])
+        self.assertEqual(res["cancelled"], 3)
+        self.assertEqual(res["timed_out"], 0)
+        self.assertEqual(res["summary"], {
+            "total": 4, "ok": 1, "failed": 3, "healthy": 1, "faults": 3,
+            "by_diagnosis": {"正常": 1, "采集失败": 3},
+        })
+
+    def test_cancel_event_from_another_thread_stops_waiting_for_hung_task(self):
+        release = threading.Event()
+        entered = threading.Event()
+        cancel = threading.Event()
+        calls: list[str] = []
+
+        def collect(dev, cfg):
+            calls.append(dev["name"])
+            entered.set()
+            release.wait(30)
+            return _dev_evidence(device=dev["name"], host=dev["host"])
+
+        def press_cancel():
+            if entered.wait(5):
+                time.sleep(0.05)
+                cancel.set()
+
+        threading.Thread(target=press_cancel, daemon=True).start()
+        t0 = time.monotonic()
+        try:
+            res = collect_online_many(self._devs(3), self.cfg, workers=1,
+                                      cancel_event=cancel, collect_fn=collect)
+        finally:
+            release.set()
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 4.0, "cancel must return without waiting for hung collectors")
+        self.assertEqual(calls, ["D1"])
+        self.assertEqual([it["name"] for it in res["items"]], ["D1", "D2", "D3"])
+        self.assertTrue(all(it["ok"] is False for it in res["items"]))
+        self.assertTrue(all(it.get("cancelled") is True for it in res["items"]))
+        self.assertEqual(res["cancelled"], 3)
+        self.assertEqual(res["timed_out"], 0)
+        self.assertEqual(res["summary"]["failed"], 3)
+        self.assertEqual(res["summary"]["by_diagnosis"], {"采集失败": 3})
+
+    def test_cancel_callback_is_checked_after_each_device(self):
+        flag = threading.Event()
+        completed: list[str] = []
+
+        def collect(dev, cfg):
+            completed.append(dev["name"])
+            time.sleep(0.12)  # let the scheduler enter wait() before the flag flips
+            flag.set()
+            return _dev_evidence(device=dev["name"], host=dev["host"])
+
+        res = collect_online_many(self._devs(3), self.cfg, workers=1,
+                                  cancel_cb=flag.is_set, collect_fn=collect)
+        self.assertEqual(completed, ["D1"])
+        self.assertEqual([it["ok"] for it in res["items"]], [True, False, False])
+        self.assertEqual([bool(it.get("cancelled")) for it in res["items"]],
+                         [False, True, True])
+        self.assertEqual(res["cancelled"], 2)
+        self.assertEqual(res["summary"]["ok"], 1)
+        self.assertEqual(res["summary"]["failed"], 2)
+
+    def test_callable_cancel_event_is_supported(self):
+        calls: list[str] = []
+        res = collect_online_many(
+            self._devs(2), self.cfg, cancel_event=lambda: True,
+            collect_fn=lambda d, c: calls.append(d["name"]) or _dev_evidence(),
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual(res["cancelled"], 2)
+        self.assertTrue(all(it.get("cancelled") is True for it in res["items"]))
+
+    def test_progress_callback_events_cover_every_device(self):
+        events: list[tuple] = []
+        res = collect_online_many(
+            self._devs(3), self.cfg, workers=3,
+            progress_cb=lambda d, t, i: events.append((d, t, i)),
+            collect_fn=lambda d, c: _dev_evidence(device=d["name"], host=d["host"]),
+        )
+        self.assertEqual(len(events), 4)
+        self.assertEqual(events[0], (0, 3, None))
+        self.assertEqual([e[0] for e in events[1:]], [1, 2, 3])
+        self.assertTrue(all(e[1] == 3 for e in events))
+        self.assertTrue(all(e[2] is not None for e in events[1:]))
+        self.assertEqual({id(e[2]) for e in events[1:]}, {id(it) for it in res["items"]})
+
+    def test_progress_callback_exception_does_not_break_batch(self):
+        def bad_progress(done, total, item):
+            raise RuntimeError("ui boom")
+
+        res = collect_online_many(
+            self._devs(2), self.cfg, workers=2, progress_cb=bad_progress,
+            collect_fn=lambda d, c: _dev_evidence(device=d["name"], host=d["host"]),
+        )
+        self.assertTrue(all(it["ok"] for it in res["items"]))
+        self.assertEqual(res["summary"]["ok"], 2)
+
+    def test_analyze_inventory_passes_hard_timeout_cancel_and_progress(self):
+        inv = _write_json(self.tmp / "inventory.json", {"devices": [
+            {"name": "HANG", "host": "192.0.2.1", "user": "ro"},
+        ]})
+        release = threading.Event()
+        events: list[tuple] = []
+        cancel = threading.Event()
+        t0 = time.monotonic()
+        try:
+            res = analyze_inventory(
+                _cfg(inv), hard_timeout_s=0.3, workers=1, cancel_event=cancel,
+                progress_cb=lambda d, t, i: events.append((d, t, i)),
+                collect_fn=lambda d, c: release.wait(30) or _dev_evidence(),
+            )
+        finally:
+            release.set()
+        self.assertLess(time.monotonic() - t0, 4.0)
+        self.assertEqual(res["inventory"], str(inv))
+        self.assertEqual(res["hard_timeout_s"], 0.3)
+        self.assertEqual(res["timed_out"], 1)
+        self.assertEqual(res["summary"]["failed"], 1)
+        self.assertEqual(events[0], (0, 1, None))
+        self.assertEqual(events[-1][0], 1)
+        self.assertEqual(events[-1][2]["name"], "HANG")
+
+
+
 if __name__ == "__main__":
     unittest.main()
-

@@ -29,8 +29,8 @@
 .PARAMETER OutDir
     PyInstaller --distpath (parent of the staging folder). Default: <root>\build\cli_dist.
 .PARAMETER Python
-    Python interpreter to use. Default: $env:NETOPS_PY, then the known Python 3.13
-    install path, then `python` from PATH.
+    Python interpreter to use. Default: $env:NETOPS_PY, then `python` from PATH,
+    then the standard per-user / machine-wide Python 3.13 install paths.
 .EXAMPLE
     pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_cli.ps1
     pwsh -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_cli.ps1 -StageOnly
@@ -99,16 +99,23 @@ function Find-Python {
         if ($cmd -and $cmd.Source) { return $cmd.Source }
         throw ('NETOPS_PY points to a missing interpreter: ' + $env:NETOPS_PY)
     }
-    $known = 'C:\Users\guoyu\AppData\Local\Programs\Python\Python313\python.exe'
-    if (Test-Path -LiteralPath $known -PathType Leaf) { return $known }
     $cmd = Get-Command 'python' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd -and $cmd.Source) { return $cmd.Source }
+    # Portable fallbacks (never a hardcoded developer profile path).
+    if ($env:LOCALAPPDATA) {
+        $perUser = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
+        if (Test-Path -LiteralPath $perUser -PathType Leaf) { return $perUser }
+    }
+    if ($env:ProgramFiles) {
+        $machine = Join-Path $env:ProgramFiles 'Python313\python.exe'
+        if (Test-Path -LiteralPath $machine -PathType Leaf) { return $machine }
+    }
     throw 'No Python interpreter found. Set NETOPS_PY or pass -Python <path>.'
 }
 
 function New-CliVersionInfo {
     param([string]$Path)
-    $version = '0.1.0'
+    $version = '0.2.0'
     if (Test-Path -LiteralPath $initFile -PathType Leaf) {
         $match = Select-String -LiteralPath $initFile -Pattern '__version__\s*=\s*["''"'']([^"''"'']+)["''"'']' | Select-Object -First 1
         if ($match -and $match.Matches.Count -gt 0) { $version = $match.Matches[0].Groups[1].Value }

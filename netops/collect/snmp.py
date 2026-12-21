@@ -2,17 +2,23 @@
 
 This module implements the small slice of BER/SNMP needed to poll switches and
 routers without third-party packages (no pysnmp).  It only ever sends SNMP GET
-(0xA0) and GETNEXT (0xA1) requests and parses RESPONSE (0xA2) PDUs; nothing is
-written to the device.
+(0xA0), GETNEXT (0xA1) and (for v2c walks) GETBULK (0xA5) requests and parses
+RESPONSE (0xA2) PDUs; nothing is written to the device.  A v2c walk falls back
+to GETNEXT when the agent rejects GETBULK; v1 walks always use GETNEXT.
+SNMPv3 (USM authentication/privacy) is intentionally not implemented and
+raises a clear :class:`SnmpError` instead.  IPv4 and IPv6 literals are both
+supported by the default UDP transport.
 
 Public API
 ----------
 * :class:`SnmpError` -- every transport, protocol or BER decoding failure.
 * :func:`snmp_get` -- one GET request for a list of OIDs -> ``{oid: value}``.
-* :func:`snmp_walk_column` -- repeated GETNEXT walk of one table column.
+* :func:`snmp_walk_column` -- walk one table column (GETBULK for v2c, with a
+  GETNEXT fallback; GETNEXT only for v1).
 * :func:`collect_snmp` -- read-only collection into a
   ``netops.device-evidence.v1`` dict (compatible with the existing device
-  rules / analysis; community string is never stored in the evidence).
+  rules / analysis; the community string must be configured explicitly and is
+  never stored in the evidence).
 
 ``send_fn(bytes) -> bytes`` is injectable on the low-level functions (and via
 ``device_conf["send_fn"]`` for :func:`collect_snmp`) so tests never touch the
@@ -27,6 +33,7 @@ version 0).  Integers are treated as wire values (``0`` -> v1, ``1`` -> v2c).
 from __future__ import annotations
 
 import datetime as _dt
+import ipaddress
 import random
 import socket
 from typing import Any, Callable, Iterable, NamedTuple
@@ -109,9 +116,19 @@ TAG_END_OF_MIB_VIEW = 0x82
 PDU_GET = 0xA0
 PDU_GETNEXT = 0xA1
 PDU_RESPONSE = 0xA2
+PDU_GETBULK = 0xA5
 
 SNMP_VERSION_1 = 0
 SNMP_VERSION_2C = 1
+
+# Default ``max-repetitions`` for v2c GETBULK walks (capped by remaining rows).
+# ``bulk_size=0`` / ``snmp_bulk_size=0`` forces plain GETNEXT even for v2c.
+DEFAULT_GETBULK_MAX_REPETITIONS = 16
+
+_SNMPV3_UNSUPPORTED = (
+    "不支持 SNMPv3（version=3）：当前为无第三方依赖的 SNMPv1/v2c 只读实现，"
+    "未实现 SNMPv3 的 USM 认证/加密（安全模型）；请改用 v1/v2c 或专门的 SNMPv3 工具"
+)
 
 SNMP_ERROR_NAMES = {
     1: "tooBig",
@@ -365,7 +382,11 @@ def _oid_key(oid: str) -> tuple[int, ...]:
 
 
 def _wire_version(version: Any) -> int:
-    """Normalize a version selector to the SNMP wire integer (0=v1, 1=v2c)."""
+    """Normalize a version selector to the SNMP wire integer (0=v1, 1=v2c).
+
+    SNMPv3 selectors raise a dedicated Chinese error explaining that USM
+    authentication/privacy is not implemented (this module is v1/v2c only).
+    """
     if isinstance(version, bool):
         raise SnmpError(f"不支持的 SNMP 版本: {version!r}")
     if isinstance(version, int):
@@ -373,10 +394,14 @@ def _wire_version(version: Any) -> int:
             return version
         if version == 2:
             return SNMP_VERSION_2C
+        if version == 3:
+            raise SnmpError(_SNMPV3_UNSUPPORTED)
         raise SnmpError(f"不支持的 SNMP 版本: {version!r}")
     if version is None:
         return SNMP_VERSION_2C
     text = str(version).strip().lower()
+    if text in ("3", "v3", "snmpv3"):
+        raise SnmpError(_SNMPV3_UNSUPPORTED)
     if text in ("2c", "v2c", "v2", "2"):
         return SNMP_VERSION_2C
     if text in ("1", "v1"):
@@ -439,6 +464,10 @@ def _parse_response(data: bytes) -> SnmpResponse:
     if t != TAG_INTEGER:
         raise SnmpError("SNMP 消息缺少 version INTEGER")
     version = _int_from_content(content)
+    if version == 3:
+        raise SnmpError(
+            "不支持 SNMPv3 响应（version=3）：未实现 USM 认证/加密；仅支持 SNMPv1/v2c"
+        )
     if version not in (SNMP_VERSION_1, SNMP_VERSION_2C):
         raise SnmpError(f"不支持的 SNMP 响应版本: {version}")
     t, content, pos = decode_tlv(body, pos)
@@ -510,17 +539,37 @@ def _next_request_id() -> int:
     return value
 
 
+def _coerce_bulk_field(name: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise SnmpError(f"{name} 必须是非负整数: {value!r}")
+    if value < 0:
+        raise SnmpError(f"{name} 不能为负: {value!r}")
+    return value
+
+
 def build_request(version: Any, community: Any, pdu_type: int, oids: Iterable[str],
-                  request_id: int | None = None) -> bytes:
-    """Build a BER-encoded SNMP GET (0xA0) / GETNEXT (0xA1) request.
+                  request_id: int | None = None, non_repeaters: int = 0,
+                  max_repetitions: int = 10) -> bytes:
+    """Build a BER-encoded SNMP GET (0xA0) / GETNEXT (0xA1) / GETBULK (0xA5) request.
 
     Layout: ``SEQUENCE { version INTEGER, community OCTET STRING,
-    PDU { request-id INTEGER, error-status 0, error-index 0,
-    varbindlist SEQUENCE OF SEQUENCE { oid, NULL } } }``.
+    PDU { request-id INTEGER, field2 INTEGER, field3 INTEGER,
+    varbindlist SEQUENCE OF SEQUENCE { oid, NULL } } }``.  For GET/GETNEXT,
+    field2/field3 are always ``error-status=0`` / ``error-index=0``.  For
+    GETBULK (SNMPv2c only) they carry ``non_repeaters`` / ``max_repetitions``
+    (RFC 3416); both default to 0/10 and must be non-negative integers.
     """
     wire = _wire_version(version)
-    if pdu_type not in (PDU_GET, PDU_GETNEXT):
-        raise SnmpError(f"不支持的请求 PDU 类型: 0x{pdu_type:02X}（仅支持 GET/GETNEXT）")
+    if pdu_type not in (PDU_GET, PDU_GETNEXT, PDU_GETBULK):
+        raise SnmpError(
+            f"不支持的请求 PDU 类型: 0x{pdu_type:02X}（仅支持 GET/GETNEXT/GETBULK）"
+        )
+    field2, field3 = 0, 0
+    if pdu_type == PDU_GETBULK:
+        if wire != SNMP_VERSION_2C:
+            raise SnmpError("GETBULK 仅支持 SNMPv2c（SNMPv1 请使用 GETNEXT）")
+        field2 = _coerce_bulk_field("non_repeaters", non_repeaters)
+        field3 = _coerce_bulk_field("max_repetitions", max_repetitions)
     if isinstance(oids, str):
         oid_list = [normalize_oid(oids)]
     else:
@@ -541,8 +590,8 @@ def build_request(version: Any, community: Any, pdu_type: int, oids: Iterable[st
     )
     pdu_body = (
         encode_integer(rid)
-        + encode_integer(0)
-        + encode_integer(0)
+        + encode_integer(field2)
+        + encode_integer(field3)
         + encode_tlv(TAG_SEQUENCE, varbinds)
     )
     message = (
@@ -601,18 +650,83 @@ def _coerce_max_rows(value: Any) -> int:
     return rows
 
 
+def _coerce_bulk_size(value: Any) -> int:
+    """Validate GETBULK max-repetitions (0 disables GETBULK -> GETNEXT only)."""
+    if value is None or value == "":
+        return DEFAULT_GETBULK_MAX_REPETITIONS
+    if isinstance(value, bool):
+        raise SnmpError(f"bulk_size（snmp_bulk_size）无效: {value!r}")
+    try:
+        size = int(value)
+    except (TypeError, ValueError) as exc:
+        raise SnmpError(f"bulk_size（snmp_bulk_size）无效: {value!r}") from exc
+    if size < 0:
+        raise SnmpError(f"bulk_size（snmp_bulk_size）不能为负: {value!r}")
+    return size
+
+
 def _require_host(host: Any) -> str:
     if not isinstance(host, str) or not host.strip():
         raise SnmpError("缺少 SNMP 主机地址 host")
     return host.strip()
 
 
+def _require_community(conf: dict[str, Any], sections: list[dict[str, Any]]) -> Any:
+    """Resolve a mandatory SNMP community (device_conf first, cfg sections fallback).
+
+    There is deliberately no implicit ``public`` default: an absent/empty value
+    raises a clear Chinese :class:`SnmpError` before any packet is sent.  The
+    value is never placed in an error message or in evidence.
+    """
+    community = _setting(conf, sections, ("snmp_community", "community"), None)
+    if community is None:
+        raise SnmpError(
+            "缺少 SNMP community：必须在设备配置中显式设置 snmp_community（或 community）；"
+            "为安全起见不再隐式使用默认值 public"
+        )
+    if isinstance(community, str):
+        if not community.strip():
+            raise SnmpError(
+                "SNMP community 不能为空：请显式设置 snmp_community（或 community）"
+            )
+    elif isinstance(community, (bytes, bytearray, memoryview)):
+        if not bytes(community):
+            raise SnmpError(
+                "SNMP community 不能为空：请显式设置 snmp_community（或 community）"
+            )
+    else:
+        raise SnmpError(
+            f"SNMP community 必须是字符串或 bytes，实际 {type(community).__name__}"
+        )
+    return community
+
+
+def _strip_ipv6_brackets(host: str) -> str:
+    text = host.strip()
+    if text.startswith("[") and text.endswith("]"):
+        return text[1:-1]
+    return text
+
+
+def _udp_address_family(host: str) -> int:
+    """Return ``AF_INET6`` for IPv6 literals (incl. ``[..]``/``%zone``), else AF_INET."""
+    candidate = _strip_ipv6_brackets(host)
+    try:
+        address = ipaddress.ip_address(candidate)
+    except ValueError:
+        return socket.AF_INET  # hostnames/IPv4 literals keep the historical AF_INET path
+    return socket.AF_INET6 if address.version == 6 else socket.AF_INET
+
+
 def _make_udp_sender(host: str, port: int, timeout: float) -> Callable[[bytes], bytes]:
+    family = _udp_address_family(host)
+    target_host = _strip_ipv6_brackets(host) if family == socket.AF_INET6 else host
+
     def _send(payload: bytes) -> bytes:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock = socket.socket(family, socket.SOCK_DGRAM)
         try:
             sock.settimeout(timeout)
-            sock.sendto(payload, (host, port))
+            sock.sendto(payload, (target_host, port))
             data, _addr = sock.recvfrom(65535)
             return data
         finally:
@@ -645,7 +759,8 @@ def _exchange(send_fn: Callable[[bytes], bytes], payload: bytes, retries: int,
 
 def _request(host: Any, community: Any, pdu_type: int, oids: Iterable[str], *,
              port: Any, timeout: Any, retries: Any, version: Any,
-             send_fn: Callable[[bytes], bytes] | None = None) -> SnmpResponse:
+             send_fn: Callable[[bytes], bytes] | None = None,
+             non_repeaters: int = 0, max_repetitions: int = 10) -> SnmpResponse:
     host_text = _require_host(host)
     port_num = _coerce_port(port)
     timeout_num = _coerce_timeout(timeout)
@@ -653,7 +768,9 @@ def _request(host: Any, community: Any, pdu_type: int, oids: Iterable[str], *,
     if send_fn is not None and not callable(send_fn):
         raise SnmpError("send_fn 必须是可调用对象")
     sender = send_fn if send_fn is not None else _make_udp_sender(host_text, port_num, timeout_num)
-    payload = build_request(version, community, pdu_type, oids, _next_request_id())
+    payload = build_request(version, community, pdu_type, oids, _next_request_id(),
+                            non_repeaters=non_repeaters,
+                            max_repetitions=max_repetitions)
     raw = _exchange(sender, payload, retry_num, f"{host_text}:{port_num}", timeout_num)
     return parse_response(raw)
 
@@ -688,27 +805,32 @@ def snmp_get(host: str, community: Any, oids: Iterable[str] | str, port: int = 1
     return {vb.oid: vb.value for vb in resp.varbinds}
 
 
-def snmp_walk_column(host: str, community: Any, base_oid: str, port: int = 161,
-                     timeout: float = 2.0, retries: int = 1, version: str = "2c",
-                     max_rows: int = 256,
-                     send_fn: Callable[[bytes], bytes] | None = None) -> list[tuple[str, Any]]:
-    """GETNEXT-walk the table column rooted at ``base_oid`` -> ``[(oid, value)]``.
+def _walk_accept(vb: VarBind, *, base: str, prefix: str, limit: int,
+                 rows: list[tuple[str, Any]], seen: set[str],
+                 current: str) -> bool:
+    """Accept one walk varbind into ``rows``; return False when the walk stops."""
+    if len(rows) >= limit:
+        return False
+    if vb.exception is not None or vb.value is None:
+        return False  # endOfMibView / noSuchObject / noSuchInstance / NULL
+    oid = vb.oid
+    if not (oid == base or oid.startswith(prefix)):
+        return False  # left the column subtree
+    if oid in seen:
+        return False  # duplicate -> loop guard
+    if _oid_key(oid) <= _oid_key(current):
+        return False  # non-increasing -> loop guard
+    seen.add(oid)
+    rows.append((oid, vb.value))
+    return True
 
-    Stops when the returned OID leaves the subtree (``base_oid`` itself or
-    ``base_oid + "."`` prefix), on endOfMibView / noSuchObject / noSuchInstance
-    / NULL values, on a non-increasing OID (loop guard), on an SNMPv1
-    ``noSuchName`` error-status reply, or after ``max_rows`` rows.  Error
-    replies other than v1 noSuchName raise :class:`SnmpError`.
-    """
-    base = normalize_oid(base_oid)
-    limit = _coerce_max_rows(max_rows)
-    _wire_version(version)  # validate eagerly (even when max_rows == 0)
-    if limit == 0:
-        return []
-    prefix = base + "."
-    rows: list[tuple[str, Any]] = []
-    seen: set[str] = set()
-    current = base
+
+def _walk_getnext(*, host: str, community: Any, base: str, prefix: str, port: Any,
+                  timeout: Any, retries: Any, version: Any, limit: int,
+                  send_fn: Callable[[bytes], bytes] | None,
+                  rows: list[tuple[str, Any]], seen: set[str],
+                  current: str) -> None:
+    """Classic one-successor-per-request walk (SNMPv1, or v2c GETNEXT mode)."""
     while len(rows) < limit:
         try:
             resp = _request(host, community, PDU_GETNEXT, [current], port=port,
@@ -721,18 +843,102 @@ def snmp_walk_column(host: str, community: Any, base_oid: str, port: int = 161,
         if not resp.varbinds:
             break
         vb = resp.varbinds[0]
-        if vb.exception is not None or vb.value is None:
+        if not _walk_accept(vb, base=base, prefix=prefix, limit=limit,
+                            rows=rows, seen=seen, current=current):
             break
-        oid = vb.oid
-        if not (oid == base or oid.startswith(prefix)):
+        current = vb.oid
+
+
+def _walk_getbulk(*, host: str, community: Any, base: str, prefix: str, port: Any,
+                  timeout: Any, retries: Any, version: Any, limit: int,
+                  bulk_size: int, send_fn: Callable[[bytes], bytes] | None,
+                  rows: list[tuple[str, Any]], seen: set[str],
+                  current: str) -> bool:
+    """GETBULK walk of one column; return True when the agent rejects GETBULK.
+
+    Each request asks for ``min(bulk_size, rows remaining)`` repetitions of the
+    single OID (``non_repeaters=0``).  Varbinds are consumed strictly in
+    response order; endOfMibView / a non-increasing OID / leaving the subtree
+    ends the walk.  A non-zero SNMP error-status before any row was accepted
+    signals an agent without GETBULK support: the caller then retries the
+    whole walk with GETNEXT.  Transport/decode errors are never swallowed.
+    """
+    while len(rows) < limit:
+        remaining = limit - len(rows)
+        max_reps = min(bulk_size, remaining)
+        try:
+            resp = _request(host, community, PDU_GETBULK, [current], port=port,
+                            timeout=timeout, retries=retries, version=version,
+                            send_fn=send_fn, non_repeaters=0,
+                            max_repetitions=max_reps)
+        except SnmpError as exc:
+            status = getattr(exc, "status", None)
+            if status is None:
+                raise  # transport / BER decode failure: not a GETBULK capability issue
+            if not rows:
+                return True  # unsupported GETBULK -> caller falls back to GETNEXT
+            if status == 2:  # noSuchName: treat as end of MIB (parity with GETNEXT)
+                break
+            raise
+        if not resp.varbinds:
             break
-        if oid in seen:
-            break
-        if _oid_key(oid) <= _oid_key(current):  # non-increasing -> loop guard
-            break
-        seen.add(oid)
-        rows.append((oid, vb.value))
-        current = oid
+        accepted = 0
+        stop = False
+        for vb in resp.varbinds:
+            if not _walk_accept(vb, base=base, prefix=prefix, limit=limit,
+                                rows=rows, seen=seen, current=current):
+                stop = True
+                break
+            current = vb.oid
+            accepted += 1
+        if stop or accepted == 0:
+            break  # terminal/out-of-order/out-of-subtree, or no progress at all
+    return False
+
+
+def snmp_walk_column(host: str, community: Any, base_oid: str, port: int = 161,
+                     timeout: float = 2.0, retries: int = 1, version: str = "2c",
+                     max_rows: int = 256,
+                     send_fn: Callable[[bytes], bytes] | None = None,
+                     bulk_size: int = DEFAULT_GETBULK_MAX_REPETITIONS
+                     ) -> list[tuple[str, Any]]:
+    """Walk the table column rooted at ``base_oid`` -> ``[(oid, value)]``.
+
+    SNMPv2c uses GETBULK (0xA5) with ``non_repeaters=0`` and ``max_repetitions =
+    min(bulk_size, rows still allowed)``; if the agent rejects GETBULK with an
+    SNMP error-status before yielding any row, the walk transparently falls
+    back to GETNEXT (0xA1).  SNMPv1 always uses GETNEXT; ``bulk_size=0`` also
+    forces GETNEXT for v2c.  Stops when the returned OID leaves the subtree
+    (``base_oid`` itself or ``base_oid + "."`` prefix), on endOfMibView /
+    noSuchObject / noSuchInstance / NULL values, on a non-increasing or
+    duplicate OID (loop guard), on a ``noSuchName`` error-status reply, or
+    after ``max_rows`` rows.  Other SNMP error-status replies raise
+    :class:`SnmpError`.
+    """
+    base = normalize_oid(base_oid)
+    limit = _coerce_max_rows(max_rows)
+    wire = _wire_version(version)  # validate eagerly (even when max_rows == 0)
+    bulk = _coerce_bulk_size(bulk_size)
+    if limit == 0:
+        return []
+    prefix = base + "."
+    rows: list[tuple[str, Any]] = []
+    seen: set[str] = set()
+    current = base
+    common = dict(host=host, community=community, base=base, prefix=prefix,
+                  port=port, timeout=timeout, retries=retries, version=wire,
+                  limit=limit, send_fn=send_fn, rows=rows, seen=seen,
+                  current=current)
+    if wire == SNMP_VERSION_2C and bulk > 0:
+        fallback = _walk_getbulk(**common, bulk_size=bulk)
+        if not fallback:
+            return rows
+        # Agent rejected GETBULK before any row: retry from scratch with GETNEXT.
+        rows.clear()
+        seen.clear()
+        current = base
+        common["current"] = current
+    _walk_getnext(**common)
     return rows
 
 
@@ -839,15 +1045,20 @@ def collect_snmp(device_conf: dict, cfg: dict | None = None) -> dict:
     """Collect read-only SNMP v1/v2c evidence into a ``device-evidence.v1`` dict.
 
     ``device_conf`` keys: ``name``, ``host``, ``vendor`` (default ``generic``),
-    ``snmp_community`` or ``community`` (default ``public``), ``snmp_port``
-    (161), ``snmp_timeout`` (2.0), ``snmp_version`` (``"2c"``); optional
-    ``snmp_retries`` (1), ``snmp_max_rows`` (256) and ``send_fn`` (tests only).
-    ``cfg`` (config.json-like dict) may carry the same ``snmp_*`` keys in its
-    ``snmp`` / ``device`` sections as fallbacks.
+    ``snmp_community`` or ``community`` (REQUIRED, no implicit ``public``
+    default), ``snmp_port`` (161), ``snmp_timeout`` (2.0), ``snmp_version``
+    (``"2c"``); optional ``snmp_retries`` (1), ``snmp_max_rows`` (256),
+    ``snmp_bulk_size`` (16; v2c GETBULK max-repetitions, 0 forces GETNEXT) and
+    ``send_fn`` (tests only).  ``cfg`` (config.json-like dict) may carry the
+    same ``snmp_*`` keys in its ``snmp`` / ``device`` sections as fallbacks
+    (including ``snmp_community``).  IPv6 literals (also ``[..]`` / ``%zone``)
+    use an AF_INET6 UDP socket; other hosts keep the historical AF_INET path.
 
-    Core sysDescr/sysName GET or transport errors raise :class:`SnmpError`;
-    per-column walk failures are tolerated and recorded in ``errors``.
-    The community string is never written to the returned evidence.
+    A missing/empty community raises :class:`SnmpError` before any packet is
+    sent.  Core sysDescr/sysName GET or transport errors raise
+    :class:`SnmpError`; per-column walk failures are tolerated and recorded in
+    ``errors``.  The community string is never written to the returned
+    evidence.  ``snmp_version`` 3 raises a clear unsupported-USM SnmpError.
     """
     if not isinstance(device_conf, dict):
         raise SnmpError("device_conf 必须是 dict")
@@ -855,16 +1066,17 @@ def collect_snmp(device_conf: dict, cfg: dict | None = None) -> dict:
     host = _require_host(conf.get("host"))
     sections = _config_sections(cfg)
 
-    community = conf.get("snmp_community")
-    if community is None:
-        community = conf.get("community")
-    if community is None:
-        community = "public"
+    # Validate the version first so a v3 config without a community still gets the
+    # clear "SNMPv3/USM not supported" message instead of a missing-community error.
+    wire_version = _wire_version(_setting(conf, sections, ("snmp_version",), "2c"))
+    community = _require_community(conf, sections)
     port = _coerce_port(_setting(conf, sections, ("snmp_port",), 161))
     timeout = _coerce_timeout(_setting(conf, sections, ("snmp_timeout", "snmp_timeout_s"), 2.0))
     retries = _coerce_retries(_setting(conf, sections, ("snmp_retries",), 1))
-    wire_version = _wire_version(_setting(conf, sections, ("snmp_version",), "2c"))
     max_rows = _coerce_max_rows(_setting(conf, sections, ("snmp_max_rows",), 256))
+    bulk_size = _coerce_bulk_size(
+        _setting(conf, sections, ("snmp_bulk_size",), DEFAULT_GETBULK_MAX_REPETITIONS)
+    )
 
     send_fn = conf.get("send_fn")
     if send_fn is None:
@@ -905,6 +1117,7 @@ def collect_snmp(device_conf: dict, cfg: dict | None = None) -> dict:
                 host, community, base_oid,
                 port=port, timeout=timeout, retries=retries,
                 version=wire_version, max_rows=max_rows, send_fn=send_fn,
+                bulk_size=bulk_size,
             )
         except Exception as exc:  # optional/core column failures never abort
             columns[key] = {}

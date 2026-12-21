@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Static asset tests for the engineering tooling (CI workflow, coverage, scripts).
+"""Static asset tests for the engineering tooling (CI/release workflows, coverage, scripts).
 
 These tests are intentionally fast, offline and side-effect free: they parse the
 YAML workflow, requirements, coverage config, .gitignore and PowerShell scripts
@@ -22,23 +22,36 @@ except ImportError:  # pragma: no cover - requirements-dev.txt pins PyYAML
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 REQUIREMENTS = ROOT / "requirements-dev.txt"
 COVERAGERC = ROOT / ".coveragerc"
 GITIGNORE = ROOT / ".gitignore"
 COVERAGE_SCRIPT = ROOT / "scripts" / "coverage.ps1"
 CI_SCRIPT = ROOT / "scripts" / "ci.ps1"
+BUILD_DIST = ROOT / "build_dist.ps1"
+BUILD_CLI = ROOT / "packaging" / "build_cli.ps1"
+BUILD_INSTALLER = ROOT / "packaging" / "build_installer.ps1"
+SIGN_SCRIPT = ROOT / "packaging" / "sign_dist.ps1"
+
+# Actions are pinned to Node 24 majors (Node 20 is deprecated on GitHub-hosted runners).
+ALLOWED_ACTION_USES = {
+    "actions/checkout@v7",
+    "actions/setup-python@v7",
+    "actions/upload-artifact@v7",
+    "actions/download-artifact@v8",
+}
 
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig")
 
 
-def _workflow() -> dict:
+def _workflow(path: Path = WORKFLOW) -> dict:
     if yaml is None:
         raise unittest.SkipTest("PyYAML is not installed")
-    data = yaml.safe_load(_read(WORKFLOW))
+    data = yaml.safe_load(_read(path))
     if not isinstance(data, dict):
-        raise AssertionError("workflow root is not a mapping")
+        raise AssertionError("workflow root is not a mapping: %s" % path.name)
     return data
 
 
@@ -47,8 +60,22 @@ def _triggers(data: dict):
     return data["on"] if "on" in data else data.get(True)
 
 
-def _steps(data: dict) -> list:
-    return list(data["jobs"]["test"]["steps"])
+def _job(data: dict, job_id: str) -> dict:
+    jobs = data.get("jobs") or {}
+    if job_id not in jobs:
+        raise AssertionError("workflow job %r missing (jobs: %r)" % (job_id, list(jobs)))
+    return jobs[job_id]
+
+
+def _steps(data: dict, job_id: str = "test") -> list:
+    return list(_job(data, job_id)["steps"])
+
+
+def _step(steps: list, name_part: str) -> dict:
+    for step in steps:
+        if name_part.lower() in str(step.get("name", "")).lower():
+            return step
+    raise AssertionError("no workflow step named like %r" % name_part)
 
 
 def _uses(steps: list, prefix: str) -> dict:
@@ -56,6 +83,15 @@ def _uses(steps: list, prefix: str) -> dict:
         if str(step.get("uses", "")).startswith(prefix):
             return step
     raise AssertionError("no workflow step uses %r" % prefix)
+
+
+def _run_text(steps: list) -> str:
+    return "\n".join(str(s.get("run", "")) for s in steps)
+
+
+def _all_uses(data: dict) -> list:
+    return [str(step.get("uses")) for job in (data.get("jobs") or {}).values()
+            for step in job.get("steps", []) if step.get("uses")]
 
 
 def _coverage_config() -> configparser.ConfigParser:
@@ -83,8 +119,8 @@ def _requirement_pins() -> dict:
     return pins
 
 
-def _upload_steps(data: dict) -> list:
-    return [s for s in _steps(data) if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+def _upload_steps(data: dict, job_id: str = "test") -> list:
+    return [s for s in _steps(data, job_id) if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
 
 
 def _gitignore_entries() -> list:
@@ -109,43 +145,50 @@ class WorkflowAssetTests(unittest.TestCase):
             self.assertIn(event, triggers)
         self.assertEqual((data.get("permissions") or {}).get("contents"), "read")
 
-    def test_workflow_has_single_windows_job_with_timeout(self):
+    def test_workflow_has_test_and_build_jobs_with_timeouts(self):
         data = _workflow()
         jobs = data.get("jobs") or {}
-        self.assertEqual(list(jobs.keys()), ["test"], "expected a single test job")
-        job = jobs["test"]
-        self.assertEqual(job.get("runs-on"), "windows-latest")
-        timeout = job.get("timeout-minutes")
-        self.assertIsInstance(timeout, int)
-        self.assertGreaterEqual(timeout, 10)
-        self.assertLessEqual(timeout, 30)
-        steps = _steps(data)
-        self.assertGreaterEqual(len(steps), 5)
-        for step in steps:
-            self.assertTrue(step.get("uses") or step.get("run"), "step without uses/run: %r" % (step,))
+        self.assertEqual(list(jobs.keys()), ["test", "build"],
+                         "expected the test job + the build/installer job")
+        for job_id, max_minutes in (("test", 30), ("build", 60)):
+            job = jobs[job_id]
+            self.assertEqual(job.get("runs-on"), "windows-latest", job_id)
+            timeout = job.get("timeout-minutes")
+            self.assertIsInstance(timeout, int, job_id)
+            self.assertGreaterEqual(timeout, 10, job_id)
+            self.assertLessEqual(timeout, max_minutes, job_id)
+            steps = _steps(data, job_id)
+            self.assertGreaterEqual(len(steps), 5, job_id)
+            for step in steps:
+                self.assertTrue(step.get("uses") or step.get("run"), "step without uses/run: %r" % (step,))
 
     def test_workflow_sets_up_python_313_and_installs_requirements(self):
         data = _workflow()
-        steps = _steps(data)
-        setup = _uses(steps, "actions/setup-python@")
-        self.assertEqual(setup["uses"], "actions/setup-python@v5")
-        self.assertEqual(str((setup.get("with") or {}).get("python-version", "")), "3.13")
-        script = "\n".join(str(s.get("run", "")) for s in steps)
-        self.assertIn("python -m pip install --upgrade pip", script)
-        self.assertIn("-r requirements-dev.txt", script)
-        self.assertEqual(str((data["jobs"]["test"].get("env") or {}).get("PYTHONUTF8")), "1")
+        for job_id, requirements in (("test", "-r requirements-dev.txt"),
+                                     ("build", "-r requirements-build.txt")):
+            job = _job(data, job_id)
+            steps = _steps(data, job_id)
+            setup = _uses(steps, "actions/setup-python@")
+            self.assertEqual(setup["uses"], "actions/setup-python@v7", job_id)
+            self.assertEqual(str((setup.get("with") or {}).get("python-version", "")), "3.13", job_id)
+            self.assertEqual((setup.get("with") or {}).get("cache"), "pip", job_id)
+            script = _run_text(steps)
+            self.assertIn("python -m pip install --upgrade pip", script, job_id)
+            self.assertIn(requirements, script, job_id)
+            self.assertEqual(str((job.get("env") or {}).get("PYTHONUTF8")), "1", job_id)
 
-    def test_workflow_runs_ci_script_and_uploads_expected_artifacts(self):
+    def test_test_job_runs_ci_script_and_uploads_expected_artifacts(self):
         data = _workflow()
-        steps = _steps(data)
-        self.assertEqual(_uses(steps, "actions/checkout@")["uses"], "actions/checkout@v4")
+        steps = _steps(data, "test")
+        self.assertEqual(_uses(steps, "actions/checkout@")["uses"], "actions/checkout@v7")
         ci_text = "\n".join(str(s.get("run", "")) for s in steps if "scripts/ci.ps1" in str(s.get("run", "")))
         self.assertIn("pwsh -NoProfile -File scripts/ci.ps1", ci_text)
-        uploads = _upload_steps(data)
+        uploads = _upload_steps(data, "test")
         self.assertGreaterEqual(len(uploads), 3)
         for step in uploads:
-            self.assertEqual(step["uses"], "actions/upload-artifact@v4")
+            self.assertEqual(step["uses"], "actions/upload-artifact@v7")
             self.assertEqual(str(step.get("if", "")).strip(), "always()")
+            self.assertEqual(str(step.get("continue-on-error")).lower(), "true")
             self.assertEqual((step.get("with") or {}).get("if-no-files-found"), "warn")
         paths = "\n".join(str((s.get("with") or {}).get("path", "")) for s in uploads)
         self.assertIn("artifacts/coverage.xml", paths)
@@ -153,7 +196,7 @@ class WorkflowAssetTests(unittest.TestCase):
         self.assertIn("artifacts/doctor.json", paths)
 
     def test_workflow_artifact_paths_match_coverage_config(self):
-        uploads = _upload_steps(_workflow())
+        uploads = _upload_steps(_workflow(), "test")
         paths = [str((s.get("with") or {}).get("path", "")).replace("\\", "/") for s in uploads]
         parser = _coverage_config()
         xml_out = parser.get("xml", "output").strip()
@@ -163,6 +206,230 @@ class WorkflowAssetTests(unittest.TestCase):
         self.assertTrue(CI_SCRIPT.is_file())
         self.assertTrue(REQUIREMENTS.is_file())
 
+    def test_build_job_installs_inno_builds_unsigned_and_checks_artifacts(self):
+        data = _workflow()
+        steps = _steps(data, "build")
+        script = _run_text(steps)
+        # Inno Setup 6.7.3 comes from the official release, pinned by SHA-256 and probe-compiled.
+        self.assertIn("6.7.3", script)
+        self.assertIn("innosetup-6.7.3.exe", script)
+        self.assertRegex(script, r"[0-9a-f]{64}")
+        self.assertIn("ISCC.exe", script)
+        self.assertIn("Get-FileHash", script)
+        self.assertIn("6.7.3", _step(steps, "Install Inno Setup")["name"])
+        # Full unsigned build via build_dist.ps1 (tests -> GUI -> CLI -> zip -> Setup).
+        self.assertIn("pwsh -NoProfile -File build_dist.ps1 -NoSign", script)
+        # Installer artifact tests (2 tests) and signing asset tests run against the built artifacts.
+        self.assertIn("netops.tests.test_installer_assets", script)
+        self.assertIn("netops.tests.test_signing_assets", script)
+        verify = _step(steps, "Verify build artifacts")
+        verify_text = str(verify.get("run", ""))
+        for token in ("NetOps-Setup.exe", "NetOpsCLI.exe", "SHA256SUMS.txt", "Get-FileHash"):
+            self.assertIn(token, verify_text)
+        uploads = _upload_steps(data, "build")
+        self.assertEqual(len(uploads), 1)
+        upload = uploads[0]
+        self.assertEqual(upload["uses"], "actions/upload-artifact@v7")
+        self.assertEqual(str(upload.get("if", "")).strip(), "always()")
+        self.assertEqual(str(upload.get("continue-on-error")).lower(), "true")
+        self.assertEqual((upload.get("with") or {}).get("if-no-files-found"), "warn")
+        upload_paths = str((upload.get("with") or {}).get("path", ""))
+        for token in ("NetOps-v*-win64.zip", "NetOps-Setup.exe", "SHA256SUMS.txt", "LICENSE"):
+            self.assertIn(token, upload_paths)
+
+
+@unittest.skipIf(yaml is None, "PyYAML is not installed")
+class ReleaseWorkflowAssetTests(unittest.TestCase):
+    """GitHub Actions release workflow (.github/workflows/release.yml) contract."""
+
+    def _data(self):
+        self.assertTrue(RELEASE_WORKFLOW.is_file(), "release workflow missing: %s" % RELEASE_WORKFLOW)
+        return _workflow(RELEASE_WORKFLOW)
+
+    def test_release_workflow_is_manual_with_tag_version_publish_inputs(self):
+        data = self._data()
+        self.assertEqual(data.get("name"), "NetOps Release")
+        triggers = _triggers(data)
+        self.assertEqual(list(triggers.keys()), ["workflow_dispatch"],
+                         "release must stay manual-only (no push/tag trigger)")
+        inputs = triggers["workflow_dispatch"].get("inputs") or {}
+        for name in ("tag", "version", "publish"):
+            self.assertIn(name, inputs)
+        self.assertTrue(inputs["tag"].get("required"))
+        self.assertEqual(inputs["tag"].get("type"), "string")
+        self.assertEqual(inputs["publish"].get("type"), "boolean")
+        self.assertIs(inputs["publish"].get("default"), False, "publish must default to false")
+        self.assertEqual((data.get("permissions") or {}).get("contents"), "read")
+        self.assertIs((data.get("concurrency") or {}).get("cancel-in-progress"), False)
+
+    def test_release_build_job_builds_on_windows_with_python_and_inno(self):
+        data = self._data()
+        jobs = data.get("jobs") or {}
+        self.assertEqual(list(jobs.keys()), ["build", "publish"])
+        job = jobs["build"]
+        self.assertEqual(job.get("runs-on"), "windows-latest")
+        timeout = job.get("timeout-minutes")
+        self.assertIsInstance(timeout, int)
+        self.assertGreaterEqual(timeout, 20)
+        self.assertLessEqual(timeout, 60)
+        steps = _steps(data, "build")
+        setup = _uses(steps, "actions/setup-python@")
+        self.assertEqual(setup["uses"], "actions/setup-python@v7")
+        self.assertEqual(str((setup.get("with") or {}).get("python-version", "")), "3.13")
+        self.assertEqual(_uses(steps, "actions/checkout@")["uses"], "actions/checkout@v7")
+        script = _run_text(steps)
+        self.assertIn("-r requirements-build.txt", script)
+        self.assertIn("innosetup-6.7.3.exe", script)
+        self.assertRegex(script, r"[0-9a-f]{64}")
+        self.assertIn("ISCC.exe", script)
+        self.assertIn("build_dist.ps1 -NoSign", script)
+        self.assertIn("-SignPfx", script)
+        self.assertIn("netops.tests.test_installer_assets", script)
+        self.assertIn("netops.tests.test_signing_assets", script)
+
+    def test_release_signing_is_optional_uses_secrets_and_cleans_up(self):
+        data = self._data()
+        steps = _steps(data, "build")
+        all_env = {}
+        for step in steps:
+            all_env.update(step.get("env") or {})
+        self.assertEqual(all_env.get("SIGN_PFX_BASE64"), "${{ secrets.SIGN_PFX_BASE64 }}")
+        self.assertEqual(all_env.get("SIGN_PFX_PASSWORD"), "${{ secrets.SIGN_PFX_PASSWORD }}")
+        script = _run_text(steps)
+        self.assertIn("FromBase64String", script)
+        self.assertIn("$env:RUNNER_TEMP", script)
+        self.assertIn("-NoSign", script)
+        self.assertIn("-SignPfx", script)
+        self.assertIn("Get-AuthenticodeSignature", script)
+        self.assertIn("Valid", script)
+        # The decoded PFX lives under RUNNER_TEMP (never the workspace) and is removed with always().
+        cleanup = _step(steps, "Remove temporary signing certificate")
+        self.assertEqual(str(cleanup.get("if", "")).strip(), "always()")
+        self.assertIn("Remove-Item", str(cleanup.get("run", "")))
+        self.assertIn("netops-signing", str(cleanup.get("run", "")))
+        # No key material or token literals are committed to the workflow.
+        raw = _read(RELEASE_WORKFLOW)
+        for forbidden in ("BEGIN CERTIFICATE", "BEGIN PRIVATE KEY", "ghp_", "github_pat_"):
+            self.assertNotIn(forbidden, raw)
+
+    def test_release_publish_job_is_gated_and_has_contents_write(self):
+        data = self._data()
+        jobs = data.get("jobs") or {}
+        build = jobs["build"]
+        publish = jobs["publish"]
+        self.assertEqual(publish.get("needs"), "build")
+        self.assertIn("inputs.publish", str(publish.get("if", "")))
+        self.assertEqual((publish.get("permissions") or {}).get("contents"), "write")
+        self.assertEqual((build.get("permissions") or {}).get("contents"), "read")
+        steps = _steps(data, "publish")
+        download = _uses(steps, "actions/download-artifact@")
+        self.assertEqual(download["uses"], "actions/download-artifact@v8")
+        self.assertEqual(download["with"]["name"], _upload_steps(data, "build")[0]["with"]["name"])
+        script = _run_text(steps)
+        self.assertIn("gh release create", script)
+        self.assertIn("--target", script)
+        self.assertIn("--notes-file", script)
+        self.assertIn("sha256sum -c SHA256SUMS.txt", script)
+        self.assertIn("gh release view", script)
+
+    def test_release_workflow_protects_v010_and_requires_explicit_new_tag(self):
+        data = self._data()
+        for job_id in ("build", "publish"):
+            script = _run_text(_steps(data, job_id))
+            self.assertIn("v0.1.0", script, "%s must refuse the protected v0.1.0 tag" % job_id)
+            self.assertIn("gh release view", script, "%s must refuse an existing GitHub Release" % job_id)
+            self.assertIn("refs/heads/main", script, "%s must only create new tags from main" % job_id)
+
+    def test_release_workflow_uploads_zip_setup_sums_and_license(self):
+        data = self._data()
+        uploads = _upload_steps(data, "build")
+        self.assertEqual(len(uploads), 1)
+        upload = uploads[0]
+        self.assertEqual(upload["uses"], "actions/upload-artifact@v7")
+        self.assertEqual((upload.get("with") or {}).get("if-no-files-found"), "error")
+        paths = str((upload.get("with") or {}).get("path", ""))
+        for token in ("NetOps-v*-win64.zip", "NetOps-Setup.exe", "SHA256SUMS.txt", "LICENSE"):
+            self.assertIn(token, paths)
+
+    def test_workflows_pin_actions_to_node24_majors(self):
+        for path in (WORKFLOW, RELEASE_WORKFLOW):
+            data = _workflow(path)
+            uses = _all_uses(data)
+            self.assertTrue(uses, path.name)
+            for use in uses:
+                self.assertIn(use, ALLOWED_ACTION_USES,
+                              "%s uses %r (expected a Node 24 action major)" % (path.name, use))
+
+
+class PortablePathTests(unittest.TestCase):
+    """No developer-profile absolute paths in build/test scripts; Python is resolved portably."""
+
+    SCRIPTS = (BUILD_DIST, BUILD_CLI, BUILD_INSTALLER, SIGN_SCRIPT, CI_SCRIPT, COVERAGE_SCRIPT)
+    TEXT_ASSETS = SCRIPTS + (WORKFLOW, RELEASE_WORKFLOW, ROOT / "build_dist.cmd")
+    USER_PROFILE_PATH = re.compile(r"[A-Za-z]:[\\/]Users[\\/][A-Za-z0-9._-]+", re.IGNORECASE)
+
+    def test_scripts_do_not_hardcode_a_local_user_profile_path(self):
+        offenders = []
+        for path in self.TEXT_ASSETS:
+            self.assertTrue(path.is_file(), "missing %s" % path)
+            for lineno, line in enumerate(_read(path).splitlines(), 1):
+                if self.USER_PROFILE_PATH.search(line):
+                    offenders.append("%s:%d: %s" % (path.name, lineno, line.strip()))
+        self.assertEqual(offenders, [], "hardcoded local user paths found: %r" % offenders)
+
+    def test_python_resolution_order_is_portable(self):
+        for path in (BUILD_DIST, BUILD_CLI):
+            text = _read(path)
+            self.assertIn("NETOPS_PY", text, path.name)
+            self.assertIn("$env:LOCALAPPDATA", text, path.name)
+            self.assertIn("Python313", text, path.name)
+            self.assertIn("ProgramFiles", text, path.name)
+            env_pos = text.index("NETOPS_PY")
+            path_pos = text.index("Get-Command 'python'")
+            fallback_pos = text.index("$env:LOCALAPPDATA")
+            self.assertLess(env_pos, path_pos, "%s: NETOPS_PY must be consulted before PATH python" % path.name)
+            self.assertLess(path_pos, fallback_pos, "%s: PATH python must be preferred over the fallback" % path.name)
+
+    def test_build_dist_accepts_explicit_python_override(self):
+        text = _read(BUILD_DIST)
+        self.assertRegex(text, r"\[string\]\$Python\s*=")
+        self.assertIn("-Explicit $Python", text)
+
+    @unittest.skipUnless(os.name == "nt", "PowerShell AST parsing is Windows-only")
+    def test_build_scripts_parse_as_powershell_ast(self):
+        exe = shutil.which("pwsh") or shutil.which("powershell")
+        if not exe:
+            self.skipTest("no PowerShell executable available")
+        for script in (BUILD_DIST, BUILD_CLI, BUILD_INSTALLER, SIGN_SCRIPT):
+            quoted = str(script).replace("'", "''")
+            command = (
+                "$tokens = $null; $errors = $null; "
+                "[void][System.Management.Automation.Language.Parser]::ParseFile('%s', [ref]$tokens, [ref]$errors); "
+                "if ($errors -and $errors.Count -gt 0) { $errors | ForEach-Object { Write-Output $_.Message }; exit 1 }; "
+                "Write-Output 'PARSE_OK'" % quoted
+            )
+            proc = subprocess.run(
+                [exe, "-NoProfile", "-NonInteractive", "-Command", command],
+                capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(proc.returncode, 0,
+                             "PowerShell parse failed for %s:\n%s\n%s" % (script.name, proc.stdout, proc.stderr))
+            self.assertIn("PARSE_OK", proc.stdout)
+
+    @unittest.skipUnless(os.name == "nt", "PowerShell runtime checks are Windows-only")
+    def test_build_dist_fails_fast_for_a_missing_explicit_python(self):
+        exe = shutil.which("pwsh") or shutil.which("powershell")
+        if not exe:
+            self.skipTest("no PowerShell executable available")
+        proc = subprocess.run(
+            [exe, "-NoProfile", "-NonInteractive", "-File", str(BUILD_DIST),
+             "-Python", "definitely-not-a-python-xyz"],
+            capture_output=True, text=True, timeout=90, encoding="utf-8", errors="replace", cwd=str(ROOT),
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        combined = proc.stdout + proc.stderr
+        self.assertIn("Python interpreter not found", combined)
+        self.assertNotIn("Running tests", combined)
 
 class RequirementsDevTests(unittest.TestCase):
     def test_requirements_dev_is_fully_pinned(self):
@@ -285,8 +552,8 @@ class ScriptAssetTests(unittest.TestCase):
 class GitignoreAssetTests(unittest.TestCase):
     REQUIRED_IGNORES = (
         "__pycache__/", "*.pyc", ".coverage", ".coverage.*", "artifacts/", "htmlcov/",
-        "build/", "dist/", ".cowork-temp/", "netops/logs/", "netops/config.json",
-        "netops/inventory.json",
+        "build/", "dist/", "NetOps.spec", ".cowork-temp/", "netops/logs/", "netops/config.json",
+        "netops/inventory.json", "netops/known_hosts", "netops/known_hosts.old",
     )
 
     def test_gitignore_ignores_generated_outputs_but_keeps_assets(self):
@@ -294,7 +561,7 @@ class GitignoreAssetTests(unittest.TestCase):
         entries = _gitignore_entries()
         missing = [item for item in self.REQUIRED_IGNORES if item not in entries]
         self.assertFalse(missing, "missing .gitignore entries: %r" % (missing,))
-        for protected in ("netops/", "scripts/", ".github/", "packaging/", "NetOps.spec", "*.spec"):
+        for protected in ("netops/", "scripts/", ".github/", "packaging/", "*.spec"):
             self.assertNotIn(protected, entries, "%s must stay trackable" % protected)
         for path in (WORKFLOW, REQUIREMENTS, COVERAGERC, GITIGNORE, COVERAGE_SCRIPT, CI_SCRIPT):
             self.assertTrue(path.is_file(), "missing %s" % path)

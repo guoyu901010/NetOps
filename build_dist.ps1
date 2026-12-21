@@ -5,7 +5,8 @@ param(
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
     [switch]$SkipInstaller,
     [switch]$NoSign,
-    [switch]$IncludeDevSigning
+    [switch]$IncludeDevSigning,
+    [string]$Python = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -49,8 +50,34 @@ function Invoke-Sign([string[]]$paths) {
     & $sign -Pfx $SignPfx -PfxPassword $SignPfxPassword -Thumbprint $SignThumbprint -TimestampUrl $TimestampUrl -Files $paths
     if ($LASTEXITCODE -ne 0) { throw 'code signing failed' }
 }
-$py = 'C:\Users\guoyu\AppData\Local\Programs\Python\Python313\python.exe'
-if (-not (Test-Path $py)) { $py = 'python' }
+# Python resolution (portable: works on a clean clone / hosted CI runner):
+#   -Python <path|name> -> $env:NETOPS_PY -> python on PATH -> standard Python 3.13 install paths.
+# Never hardcode a developer's profile directory here.
+function Resolve-NetOpsPython {
+    param([string]$Explicit = '')
+    $configured = @()
+    if ($Explicit) { $configured += $Explicit }
+    if ($env:NETOPS_PY) { $configured += $env:NETOPS_PY }
+    foreach ($candidate in $configured) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return (Resolve-Path -LiteralPath $candidate).Path }
+        $cmd = Get-Command $candidate -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd -and $cmd.Source) { return [string]$cmd.Source }
+        throw "Python interpreter not found: $candidate (from -Python or NETOPS_PY)"
+    }
+    $cmd = Get-Command 'python' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd -and $cmd.Source) { return [string]$cmd.Source }
+    if ($env:LOCALAPPDATA) {
+        $perUser = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
+        if (Test-Path -LiteralPath $perUser -PathType Leaf) { return $perUser }
+    }
+    if ($env:ProgramFiles) {
+        $machine = Join-Path $env:ProgramFiles 'Python313\python.exe'
+        if (Test-Path -LiteralPath $machine -PathType Leaf) { return $machine }
+    }
+    throw 'Python 3.13 not found. Put python on PATH, set NETOPS_PY, or pass -Python <path>.'
+}
+$py = Resolve-NetOpsPython -Explicit $Python
+Write-Host "Python: $py"
 Set-Location $root
 
 # Single source of truth for the release version: netops/__init__.py::__version__.
@@ -86,6 +113,14 @@ Copy-Item "$root\netops\config.example.json" "$root\dist\NetOps\netops\config.ex
 Copy-Item "$root\netops\inventory.example.json" "$root\dist\NetOps\netops\inventory.example.json" -Force
 if (Test-Path "$root\packaging\使用说明.txt") {
     Copy-Item "$root\packaging\使用说明.txt" "$root\dist\NetOps\使用说明.txt" -Force
+}
+# License & third-party notices, including scapy's GPL-2.0 text (redistribution obligation).
+foreach ($doc in 'LICENSE', 'THIRD_PARTY_NOTICES.md') {
+    if (Test-Path "$root\$doc") { Copy-Item "$root\$doc" "$root\dist\NetOps\$doc" -Force }
+}
+if (Test-Path "$root\packaging\licenses") {
+    New-Item -ItemType Directory -Force -Path "$root\dist\NetOps\licenses" | Out-Null
+    Copy-Item "$root\packaging\licenses\*" "$root\dist\NetOps\licenses\" -Force
 }
 # Dev signing public cert + explanation, for internal users who want to trust the dev signature.
 if ($includeDevSigning -and (Test-Path "$root\packaging\dev-signing\NetOps-Local-CodeSigning.cer")) {

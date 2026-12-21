@@ -31,8 +31,10 @@ DEFAULTS = {
         "step_timeout_s": 10,
     },
     "proxy": {"local_ports": [7890]},
-    "device": {"ssh_timeout_s": 12},
+    "device": {"ssh_timeout_s": 12, "ssh_known_hosts": "netops/known_hosts",
+               "ssh_host_key_checking": "accept-new"},
     "capture": {"iface": None, "filter": "", "count": 1000, "timeout": 15, "snaplen": 256},
+    "pcap": {"dns_slow_ms": 500, "tcp_slow_ms": 1000, "raw_auto_min_bytes": 524288},
     "paths": {
         "action_codes": "netops/action_codes.json",
         "inventory": "netops/inventory.json",

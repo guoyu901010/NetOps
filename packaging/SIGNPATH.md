@@ -2,7 +2,7 @@
 
 官方页面：<https://signpath.org/> · 条款：<https://signpath.org/terms> · 申请表：<https://signpath.org/apply>
 
-> 状态（2026-12-21）：**尚未提交申请**；项目已选择 MIT 协议、仓库已公开，GitHub Release `v0.1.0` 已发布（<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>）。申请表单还需要维护者联系邮箱与对 Terms/Code of Conduct 的确认。
+> 状态（2026-12-21 晚）：**尚未提交申请**；项目已选择 MIT 协议、仓库已公开，GitHub Release `v0.1.0` 已发布（<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>）；`v0.2.0` 已完成加固与构建候选（待确认发布/签名）。申请表单还需要维护者联系邮箱与对 Terms/Code of Conduct 的确认。
 > 审核结果与时长由 SignPath Foundation 决定；本文档是申请材料与通过后的接入步骤。
 
 ## 1. 免费签名是什么
@@ -22,7 +22,7 @@
 |---|---|---|
 | OSI 开源协议 | ✅ | 根目录 [`LICENSE`](../LICENSE) 为 MIT（© 2026 guoyu901010） |
 | 公开仓库 | ✅（本轮改 public） | <https://github.com/guoyu901010/NetOps> |
-| 已发布（Released） | ✅ | GitHub Release `v0.1.0`（2026-12-21，pre-release）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>；当前预构建是自签开发证书，正式签名待 SignPath 通过后出新版 |
+| 已发布（Released） | ✅ | GitHub Release `v0.1.0`（2026-12-21，pre-release）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>；`v0.2.0` 候选待发布；当前预构建是自签开发证书，正式签名待 SignPath 通过后出新版 |
 | 有文档 | ✅ | 根 [`README.md`](../README.md)、[`netops/README.md`](../netops/README.md)、[`HANDOVER.md`](../HANDOVER.md)、`packaging/使用说明.txt` |
 | 活跃维护 | ✅ | 2026-12-19 起持续迭代，CI 通过 |
 | 无专有组件/商业双授权 | ✅ | 项目代码 MIT；依赖均为开源（scapy GPL-2.0、pywin32 PSF、Pillow HPND、PyYAML MIT、coverage Apache-2.0 等）；不包含闭源组件 |
@@ -48,13 +48,14 @@
 - **Primary language / stack**: Python 3.13, Windows desktop (Tkinter), PyInstaller onedir, Inno Setup 6 installer
 - **Project description**: NetOps is a read-only Windows network diagnosis toolbox. It collects local endpoint checks, vendor switch/router configurations (Huawei VRP, H3C Comware, Cisco IOS/XE, Ruijie RGOS, ZTE, Juniper) and pcap evidence, then produces deterministic diagnosis, compliance suggestions, incident history, retest/rollback closure and bundle reports. A local-only Tkinter GUI plus a console CLI are included; safe remediation is limited to three allow-listed local actions with explicit confirmation and rollback.
 - **Why it qualifies**: fully open-source MIT code; own code; no proprietary dependencies; actively maintained; documented; released via GitHub Releases; built from public repo via GitHub Actions (once signing workflow added).
-- **Release**: v0.1.0; tags; source archives; initial pre-built Windows package (self-signed dev certificate currently, to be replaced by SignPath-signed build).
+- **Release**: v0.2.0 (candidate; hardening + unattended runs + CI/release automation); v0.1.0 already published as a pre-release with source archives and an initial Windows package (self-signed dev certificate, to be replaced by a SignPath-signed build).
 - **Maintainer**: guoyu901010 (GitHub); contact email: <待填>
 - **Existing signing**: local self-signed dev certificate only, for testing; no commercial certificate.
 
 ## 5. 通过后的接入步骤（待办）
 
 1. 在 SignPath 创建项目 + signing policy（例如 `release-signing`），记录 `organization-id`、`project-slug`、`policy-slug`；把 API token 放进 GitHub repo secret `SIGNPATH_API_TOKEN`。
+   仓库已有手动 `.github/workflows/release.yml`（build → 可选 PFX 签名 → 校验 → 可选 publish）与 `Build and installer` CI job，可作为接入基础；当前无 `SIGNPATH_*` secrets。
 2. 增加构建 job：在 `windows-latest` 上 `pip install -r requirements-build.txt`，安装 Inno Setup 6（choco/innosetup 或官网安装包），运行 `build_dist.ps1 -SkipInstaller`（先出 zip；安装器可在签名后另跑）；
    用 `signpath/github-action-submit-signing-request` 上传待签产物/发起签名；或用 SignPath 的“GitHub Actions 构建验证”模式。
 3. 签名策略（自由文本）示例：

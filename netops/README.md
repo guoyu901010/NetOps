@@ -9,12 +9,15 @@
 - **一键体检**：勾选本机网络 / 交换机路由器配置 / 抓包文件，点「开始体检」看结论卡片（诊断 + 判断依据 + 处理建议 + 建议动作 + 回滚方式）；支持**定时体检**（每 N 分钟自动检查，异常可弹窗提醒，设置持久化在 `netops/config.json` 的 `gui` 段）
 - **本机网络**：网卡、网关、DNS、系统代理、外网连通性状态表
 - **交换机 / 路由器**：可一次选多个配置文件批量分析（汇总表：文件/设备/厂家/诊断/可信度/动作码），也可单文件看明细——单文件分析会显示**配置总结**（一句话结论）、**配置概况**（设备/厂家/版本、VLAN 列表、接口构成、端口角色、STP、路由、基线/合规比对）、**发现的问题**清单（错误/警告/提示逐条列出，如 Trunk 不一致的具体端口、STP 关闭端口、路由配置缺失、配置漂移差异等；没有问题显示「未发现问题」）和**合规检查**卡片（Telnet、SNMP 明文团体名、HTTP 明文管理、明文口令、口令策略、默认 VLAN 1 管理地址、Trunk 放通范围过大、BPDU 防护缺失；每项含说明、建议与**仅文本的建议命令**，程序不会向设备下发）；批量模式下选中一行也显示该设备的配置总结、问题清单与合规段。可选「规划基线」文件或目录做**配置漂移**比对（link-type/pvid/allow-pass/STP 与基线不一致时诊断「配置漂移」；目录内多份基线按设备名/厂家自动匹配，接口名支持 GigabitEthernet/GE/Gi 等归一化）
-- **在线批量采集 / SNMP 只读**：`netops online-batch`（或设备页「在线采集全部设备」按钮）读取 `netops/inventory.json`，按设备并发（`--workers`，默认 4）执行只读 SSH 或 SNMP v1/v2c，`--timeout` 覆盖单设备 SSH/SNMP 超时，单台失败不中断；输出 `netops.online-batch.v1`（`summary` + `items`：device/host/diagnosis/confidence/action/summary/problems/compliance/overview/evidence）。SNMP 为无第三方依赖的自实现 BER 客户端（只读 GET/GETNEXT，不做 SET）：采集 sysDescr/sysName/sysUpTime + IF-MIB 接口表 → `device-evidence.v1`（`meta.collector=snmp`、`meta.source=snmp:<host>`、顶层 `snmp` 摘要），参与既有设备规则；community 不写入证据。inventory 条目设 `"protocol": "snmp"` + `"snmp_community"`（或仅有 `snmp_community` 且无 `user`）即可走 SNMP。
+- **在线批量采集 / SNMP 只读**：`netops online-batch`（或设备页「在线采集全部设备」按钮）读取 `netops/inventory.json`，按设备并发（CLI `--workers`；GUI Spinbox 1..16，默认 4）执行只读 SSH 或 SNMP v1/v2c；`--timeout` 仍只覆盖单设备 SSH/SNMP 连接超时，**`--hard-timeout`（别名 `--batch-timeout`）是整批总墙钟预算**，到点未完成的设备记 `ok=false`/`timed_out=true`（`BatchTimeoutError`），不再等卡住的线程；首次 Ctrl+C 触发优雅取消（未完成设备 `cancelled=true`），输出部分 JSON、exit 1（第二次 Ctrl+C → 130）。GUI 有进度条/「已处理 x/y」/「取消」按钮，运行中禁用并发与采集。
+  输出 `netops.online-batch.v1`（`summary` + `items`）；顶层新增 `hard_timeout_s`/`cancelled`/`timed_out`，`summary` 六键不变（取消/超时计入 `failed` 与 `by_diagnosis["采集失败"]`）。SNMP 为无第三方依赖的自实现 BER 客户端（只读 GET/GETNEXT；**v2c walk 默认 GETBULK**，`snmp_bulk_size` 默认 16，0=仅 GETNEXT，v1 仅 GETNEXT；首次 GETBULK 报 error-status 回退 GETNEXT）：采集 sysDescr/sysName/sysUpTime + IF-MIB 接口表 → `device-evidence.v1`（`meta.collector=snmp`、`meta.source=snmp:<host>`、顶层 `snmp` 摘要），参与既有设备规则；community 不写入证据。
+  **SNMP community 必须显式配置**（`snmp_community`/`community`，设备条目或 `cfg.snmp`/`cfg.device` 段），不再默认 `public`；缺失会在发包前报 `SnmpError`。支持 IPv6 字面量（`AF_INET6`，含 `[..]`/`%zone`）；主机名仍走 IPv4。SNMPv3/USM 尚未实现，配置 version=3 会得到明确中文错误。inventory 条目设 `"protocol": "snmp"` + `"snmp_community"`（或仅有 `snmp_community` 且无 `user`）即可走 SNMP。
 - **交付体验 / 首次运行**：`dist\NetOps-Setup.exe`（Inno Setup 6 中文安装器；按当前用户安装到 `%LOCALAPPDATA%\Programs\NetOps`，开始菜单/可选桌面快捷方式、标准卸载器；不附带 Npcap）。首次启动自动弹「首次使用向导」：环境检查（Npcap/日志/配置/设备清单/管理员权限）、只读安全说明与快捷入口；设置页可「重新打开首次使用向导」并为缺失的 Npcap 显示下载指引（抓包页也有「Npcap 安装指引」）。系统托盘：关闭窗口默认最小化到托盘，右键可打开主界面/退出（设置页也有「退出程序」）。`netops doctor` 输出 `netops.delivery.v1` 环境报告；`packaging\sign_dist.ps1` 支持可选 Authenticode 签名（PFX/证书指纹；无证书时如实报告 NotSigned）；窗口图标 + DPI 感知 + exe 版本信息。
 - **巡检趋势**：`netops trend [--days 7]` 从 `logs/incidents/*.json` 按本地日历日汇总最近 N 天 vs 上一周期（`per_day` / `current` / `previous` / `delta_abnormal` / `trend` / `top_diagnoses` / `summary_text`）；历史页显示「巡检趋势」一行（固定 7 天，异常率 + 与上期对比 + 主要问题）。
-- **工程化 / 性能**：GUI 拆分为 `widgets.py` + 6 个页面 mixin（`app.py` 2879 → 603 行，106 个方法的 AST 与拆分前完全一致，旧 import/补丁兼容）；**大 pcap 自动 raw 快速路径**（`analyze_pcap(..., engine='auto')`：≥512KiB 的以太网抓包走纯 Python 解析并流式读取，`meta.engine='raw'`；小文件/非以太网仍走 scapy；可显式 `engine='scapy'|'raw'`）；基准脚本 `scripts/bench_pcap.py`；CI（GitHub Actions `windows-latest` + Python 3.13）、`scripts/ci.ps1` / `coverage.ps1`、覆盖率门槛 75%（当前 80%）、`requirements-dev.txt`。
-- **抓包分析**：分析已有 pcap/pcapng；实时抓包（网卡、BPF 过滤条件会先校验语法、可随时「停止抓包」、倒计时状态）；**质量指标**卡片显示 DNS 响应耗时（平均/P95/最大，慢查询阈值 500ms）、TCP 建连 RTT（SYN→SYN-ACK，慢连接阈值 1000ms）和慢流 Top；异常发现卡片显示触发帧号与时间（`帧 #N · 时间 ...`），**点击异常卡片可定位并打开匹配的会话**；双击会话行下钻查看端点/DNS 记录/相关异常（DNS 记录含 A/AAAA/CNAME，目标过滤支持 IPv4、IPv6 与 `[ipv6]:port`）；TLS 握手失败原因细化为 `alert`（含 alert 名称/编号）、`tcp_reset`、`client_hello_no_server_hello`；无 scapy 回退路径也支持 IPv6、DNS A/AAAA/CNAME、TLS 告警/握手失败与耗时指标
-- **历史记录与修复闭环**：状态标记（未处理 / 已处理 / 已忽略）+ 备注、导出 HTML 报告、打开报告文件夹、自动轮转清理旧记录；支持**一键复测**（重新采集/解析证据并对比修复前后结论，生成新记录）、**撤销上次执行**（按执行备份恢复系统代理设置）、**导出诊断包(ZIP)**（报告 + 证据 JSON + 抓包附件 + 备份 + 审计片段 + 关联复测记录，可直接发给同事）、**复制摘要**；详情页显示执行时间线与复测记录
+- **工程化 / 性能**：GUI 拆分为 `widgets.py` + 6 个页面 mixin（`app.py` 2879 → 603 行，110 个方法的 AST 冻结基线，旧 import/补丁兼容）；**大 pcap 自动 raw 快速路径**（`analyze_pcap(..., engine='auto')`：≥512KiB 的以太网抓包走纯 Python 解析并流式读取，`meta.engine='raw'`；小文件/非以太网仍走 scapy；可显式 `engine='scapy'|'raw'`）；慢阈值/raw 阈值可配（见下方 0.2.0 节）；基准脚本 `scripts/bench_pcap.py`；CI（GitHub Actions `windows-latest` + Python 3.13，test + build/installer 两个 job）、`scripts/ci.ps1` / `coverage.ps1`、覆盖率门槛 75%、`requirements-dev.txt`。
+- **抓包分析**：分析已有 pcap/pcapng；实时抓包（网卡、BPF 过滤条件会先校验语法、可随时「停止抓包」、倒计时状态）；**质量指标**卡片显示 DNS 响应耗时（平均/P95/最大，默认慢查询阈值 500ms）、TCP 建连 RTT（SYN→SYN-ACK，默认慢连接阈值 1000ms）和慢流 Top；阈值可经 `pcap.dns_slow_ms`/`pcap.tcp_slow_ms`、CLI `--dns-slow-ms`/`--tcp-slow-ms` 或 `analyze_pcap(...)` 参数调整，证据中 `slow_threshold_ms` 回显实际值；异常发现卡片显示触发帧号与时间（`帧 #N · 时间 ...`），**点击异常卡片可定位并打开匹配的会话**；双击会话行下钻查看端点/DNS 记录/相关异常（DNS 记录含 A/AAAA/CNAME，目标过滤支持 IPv4、IPv6 与 `[ipv6]:port`）；TLS 握手失败原因细化为 `alert`（含 alert 名称/编号）、`tcp_reset`、`client_hello_no_server_hello`；无 scapy 回退路径也支持 IPv6、DNS A/AAAA/CNAME、TLS 告警/握手失败与耗时指标
+- **历史记录与修复闭环**：状态标记（未处理 / 已处理 / 已忽略）+ 备注、导出 HTML 报告、打开报告文件夹、自动轮转清理旧记录；支持**一键复测**（重新采集/解析证据并对比修复前后结论，生成新记录）、**撤销上次执行**（按执行备份恢复系统代理设置）、**导出诊断包(ZIP)**（报告 + 证据 JSON + 抓包附件 + 备份 + 审计片段 + 关联复测记录，可直接发给同事；导出副本自动脱敏已知 secret，pcap 附件不脱敏）、**复制摘要**；详情页显示执行时间线与复测记录
+- **安全加固（0.2.0）**：SSH 默认使用持久 `netops/known_hosts` + `StrictHostKeyChecking=accept-new`（首次信任、之后拒绝变更；`device.ssh_known_hosts`/`ssh_host_key_checking` 可配，支持 `strict`/`off`）；诊断包/HTML/报告/GUI 展示/新采集证据边界对 SNMP community、口令、代理凭据等脱敏（尽力而为，pcap 不脱敏）；样例配置完全匿名化；详见 [`SECURITY.md`](../SECURITY.md)。
 - **设置**：在线编辑动作码表（保存前 JSON + 表结构校验，旧文件自动备份 `.bak`）、编辑探测目标（DNS 域名 / TCP 目标 / HTTPS URL），保存到 `netops/config.json`
 - **受控执行**：当诊断给出白名单内的本机动作（`ACT_NOOP` / `ACT_DNS_REPAIR` / `ACT_PROXY_FIX`）且为本次记录生成的结论时，卡片底部出现「✔ 确认执行此动作」按钮——确认后先备份、执行、自动验证，失败自动回滚，并把执行结果写回该条记录
 
@@ -23,11 +26,11 @@
 ## 运行环境
 
 - Windows 10/11 x64；Windows PowerShell 5.1 或 PowerShell 7 均可（采集脚本两者兼容）
-- 开发/源码运行：Python 3.13（`C:\Users\guoyu\AppData\Local\Programs\Python\Python313\python.exe`），已装 `scapy 2.8.0`
+- 开发/源码运行：Python 3.13（`python` 在 PATH，或设置 `NETOPS_PY`；构建脚本也支持 `-Python <path>`），`pip install -r requirements-dev.txt`（含 `scapy 2.8.0`）
 - 实时抓包：需要另行安装 Npcap 驱动（`https://npcap.com/#download`）；**本安装包/zip 不随包分发 Npcap**（其再分发需要 Nmap Software LLC 的 OEM/商业许可），只做检测与官方下载引导。无管理员权限时返回 `needs_admin`
 - 设备在线采集：系统 OpenSSH `ssh.exe`（可选，使用密钥 `BatchMode=yes`）
 
-便捷包装脚本 `netops.cmd`（调用 Python 3.13 运行 `-m netops`）。LobsterAI 自带 `python`（3.11 隔离模式）无法直接 `-m netops`，请用 `netops.cmd` 或显式 Python 3.13。
+便捷包装脚本 `netops.cmd`（依次用 `NETOPS_PY` → `%LOCALAPPDATA%\Programs\Python\Python313\python.exe` → PATH `python` 运行 `-m netops`）。`启动NetOps网络诊断助手.cmd` 同样可用 `NETOPS_PY` 指向 `pythonw.exe`。
 
 ## 命令
 
@@ -36,13 +39,13 @@
 | `netops collect --endpoint [--out f.json]` | 端点四层只读采集 → `evidence.v2` |
 | `netops collect --device --config-file <file> [--intent-file <base>] [--intent-dir <dir>]` | 离线解析设备配置（自动识别厂家）+ 合规检查；可选单基线或基线目录（按设备名自动匹配）做漂移比对 |
 | `netops collect --device [--inventory f]` | 按 `netops/inventory.json`（或 `--inventory`）单会话 SSH 只读采集（先发分页关闭命令，如 `screen-length 0 temporary` / `terminal length 0`） |
-| `netops collect --device --snmp [--inventory f]` | 对清单首台设备走 SNMP v1/v2c 只读 GET/GETNEXT → 设备证据（`meta.collector=snmp`） |
-| `netops online-batch [--inventory f] [--workers 4] [--timeout 秒] [--action-table t] [--out f.json]` | inventory 多台设备并发采集 + 逐台诊断，输出 `netops.online-batch.v1` 汇总（单台失败 item `ok=false` 不影响其余；有失败时退出码 1；只读不写 incidents） |
+| `netops collect --device --snmp [--inventory f]` | 对清单首台设备走 SNMP v1/v2c 只读 GET/GETNEXT/GETBULK（v2c 默认 GETBULK + GETNEXT 回退）→ 设备证据（`meta.collector=snmp`）；community 必须显式配置，支持 IPv6 字面量，v3 明确报不支持 |
+| `netops online-batch [--inventory f] [--workers 4] [--timeout 秒] [--hard-timeout 秒 \| --batch-timeout 秒] [--action-table t] [--out f.json]` | inventory 多台设备并发采集 + 逐台诊断，输出 `netops.online-batch.v1` 汇总（单台失败 item `ok=false` 不影响其余；有失败/取消/超时退出码 1；`--timeout` 仅覆盖单设备连接超时，`--hard-timeout` 为整批总墙钟预算；Ctrl+C 优雅取消；只读不写 incidents） |
 | `netops trend [--days 7] [--out f.json]` | 巡检趋势：最近 N 天 vs 上一周期（JSON 含 `summary_text`） |
 | `netops doctor [--out f.json]` | 环境/交付检查 → `netops.delivery.v1`（Npcap 状态与指引、日志可写、配置/清单、scapy、管理员） |
 | `netops batch <cfg1> <cfg2> ... [--intent-file b] [--intent-dir d] [--out f.json]` | 批量分析多份配置并输出 `netops.batch.v1` 汇总（每项含 `problems` / `compliance` / `overview`；`--intent-dir` 按设备名自动选择基线） |
 | `netops capture --iface WLAN --filter "tcp port 443" --count 1000 --timeout 15 --out x.pcapng [--result-file r.json]` | 实时抓包（Npcap + scapy），输出标准 pcapng |
-| `netops analyze-pcap <file> [--target host:port] [--max-packets N]` | 离线 pcap/pcapng 分析 → `pcap-evidence.v1` |
+| `netops analyze-pcap <file> [--target host:port] [--max-packets N] [--dns-slow-ms N] [--tcp-slow-ms N] [--raw-auto-min-bytes N]` | 离线 pcap/pcapng 分析 → `pcap-evidence.v1`；阈值缺省取 `config.pcap`，再退回 500/1000ms/512KiB |
 | `netops decide <evidence.json \| -> [--action-table t.json]` | 证据 → `decision.v1`（`schema/decision.v1.json`） |
 | `netops run --once [--dry-run] [--device-config f] [--intent-dir d] [--pcap-file f] [--capture]` | 采集 → 决策 → 写 `logs/incidents/<id>.json` 与 `logs/audit.jsonl` |
 | `netops run --watch 300` | 常驻轮询（文件锁 `netops/.lock`） |
@@ -50,7 +53,7 @@
 | `netops report <incident_id>` | 导出独立 HTML 诊断报告到 `logs/reports/<id>.html` |
 | `netops retest <incident_id>` | 对已有记录重新采集/解析证据并重跑决策（只读）；生成一条 `trigger=retest` 新记录，原记录追加 `retests` 摘要与前后结论对比 |
 | `netops rollback <incident_id\|backup.json> [--confirm] [--dry-run]` | 按执行备份恢复系统代理设置；与 `apply` 一样必须带 `--confirm`，`--dry-run` 只预览备份内容 |
-| `netops bundle <incident_id> [--out-dir dir]` | 导出诊断包 ZIP 到 `logs/bundles/`：HTML 报告 + incident/证据 JSON + pcap 附件 + 执行备份 + 审计片段 + 关联复测记录 + README，可直接发给同事 |
+| `netops bundle <incident_id> [--out-dir dir]` | 导出诊断包 ZIP 到 `logs/bundles/`：HTML 报告 + incident/证据 JSON + pcap 附件 + 执行备份 + 审计片段 + 关联复测记录 + README。导出副本自动脱敏已知 secret（`manifest.json` 记录 `redaction` 统计）；pcap 附件原样、不脱敏，分享前请核对 |
 | `netops rotate [--max-incidents 500] [--max-audit-lines 5000]` | 清理旧记录与审计日志 |
 
 **打包版命令行**：安装包/绿色包同目录附带 `NetOpsCLI.exe`（console 子系统，与 `python -m netops` 参数/退出码一致；由 `packaging/build_cli.ps1` 构建并合并进 onedir 的 `_internal`，共享依赖）。常用：`NetOpsCLI.exe doctor --out doctor.json`、`trend --days 7 --out trend.json`、`online-batch --workers 4 --out batch.json`、`analyze-pcap cap.pcapng --out ev.json`、`batch cfg1 cfg2 --out batch.json`、`bundle <id>`、`retest <id>`。默认读取程序目录下 `netops\config.json`/`netops\inventory.json`；建议用 `--out` 输出 UTF-8 JSON（旧 GBK 控制台会把 ✓ 降级）。
@@ -127,7 +130,7 @@
 
 ### 大 pcap 快速路径
 
-- `netops/pcap/analyzer.py::analyze_pcap(path, target=None, max_packets=None, engine='auto')`；`engine` 可取 `auto`（默认）/ `scapy` / `raw`（`fallback` 作为 raw 别名）。
+- `netops/pcap/analyzer.py::analyze_pcap(path, target=None, max_packets=None, engine='auto', dns_slow_ms=None, tcp_slow_ms=None, raw_auto_min_bytes=None)`；`engine` 可取 `auto`（默认）/ `scapy` / `raw`（`fallback` 作为 raw 别名）。慢阈值默认 500/1000ms；`raw_auto_min_bytes` 默认 524288，也可用环境变量 `NETOPS_RAW_AUTO_MIN_BYTES`（显式参数 > env > 默认）；非正/非法值在读取抓包前报 `ValueError`。
 - `auto` 规则：文件 ≥ `RAW_AUTO_MIN_BYTES`（512 KiB，经典 pcap linktype 1 或 pcapng 所有接口 linktype 1）→ 纯 Python 解析（`meta.engine='raw'`）；否则走 scapy（`meta.engine='scapy'`）。`_analyze_fallback` 保持 `meta.engine='fallback'` 兼容旧测试。
 - raw 路径已与 scapy 对齐：IPv4/IPv6 DNS（A/AAAA/CNAME、耗时）、TLS 握手/告警与原因细化、TCP 健康（retrans/dup_ack/zero_window 及专家锚点）、ARP 请求/应答/未应答/冲突、ICMP unreachable、mDNS 计数、慢流/建连 RTT、`target` 过滤与 `max_packets`；`netops/pcap/reader.py` 改为流式读取（不整文件 `read_bytes`），修复 pcapng 默认 tsresol（10^-6）/二进制 tsresol/if_tsoffset/大端区块。
 - 基准（本机）：100k 合成 TCP 包（7.8MB）scapy 22.3s → auto raw **约 1.0s（≈98k pkt/s，约 22×）**；真实 1.09MB pcapng 1146 包 scapy 1.2s（含 import）/warm 0.31s → raw/auto **约 0.02s**；10.8MB 20,894 包实录 scapy 5.61s → raw 0.28s；与 scapy 归一化完整证据对比 13 个真实抓包 + 合成/实录样本 0 diff。
@@ -137,25 +140,26 @@
 
 - `netops/gui/widgets.py`（352 行）：配色/字体、DPI/图标 helper、`_btn/_entry/_check/_text_editor`、`ScrollFrame`、`DecisionCard`。
 - 页面 mixin：`pages_home.py`（269）、`pages_endpoint.py`（63）、`pages_device.py`（416）、`pages_pcap.py`（584）、`pages_history.py`（473）、`pages_settings.py`（265）；`App` 继承 6 个 mixin；`app.py` 保留 `__init__`/导航/后台任务/配置/向导与托盘接线/`main()`。
-- 兼容：`netops.gui.app` 继续 re-export 全部常量/helpers/`ScrollFrame`/`DecisionCard`；`mock.patch('netops.gui.app.messagebox.*')`、`filedialog`、`simpledialog`、`load_config` 仍生效；`test_gui_split.py` 9 项守卫：106 个方法 + 2 个类 + 8 个函数冻结为 `netops/tests/fixtures/gui_split_baseline.json` 的 AST sha256 基线（拆分当时已与原 `app.py` 逐方法对照一致；清理临时目录后不再 skip）。
+- 兼容：`netops.gui.app` 继续 re-export 全部常量/helpers/`ScrollFrame`/`DecisionCard`；`mock.patch('netops.gui.app.messagebox.*')`、`filedialog`、`simpledialog`、`load_config` 仍生效；`test_gui_split.py` 9 项守卫：**110 个方法** + 2 个类 + 8 个函数冻结为 `netops/tests/fixtures/gui_split_baseline.json` 的 AST sha256 基线（0.2.0 新增在线批量并发/进度/取消 4 个 DeviceMixin 方法后刷新）。
 
 ### CI 与覆盖率
 
-- `.github/workflows/ci.yml`：`push` / `pull_request` / `workflow_dispatch`；`windows-latest` + Python 3.13；`pip install -r requirements-dev.txt` → `pwsh -NoProfile -File scripts/ci.ps1`；上传 `artifacts/coverage.xml`、`artifacts/htmlcov/`、`artifacts/doctor.json`。
+- `.github/workflows/ci.yml`（2026-12-21 晚重构，Actions Node24：checkout@v7 / setup-python@v7 / upload-artifact@v7 / download-artifact@v8）：`push` / `pull_request` / `workflow_dispatch`；`windows-latest` + Python 3.13。
+  - **`Tests and coverage`**：`pip install -r requirements-dev.txt` → `pwsh -NoProfile -File scripts/ci.ps1`；上传 `artifacts/coverage.xml`、`htmlcov/`、`doctor.json`（`continue-on-error: true`，账号配额不足不阻断）。
+  - **`Build and installer`**：安装 Inno Setup 6.7.3（官方 release 安装包，SHA256 固定）→ `pip install -r requirements-build.txt` → `pwsh -NoProfile -File build_dist.ps1 -NoSign` → 校验 zip/NetOps.exe/NetOpsCLI.exe/Setup/SHA256SUMS → 运行 `test_installer_assets`（2 项产物测试不再 skip）+ `test_signing_assets` → 上传 `netops-windows-build` 产物（continue-on-error）。
 - 本地等价：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`：compile check → JSON 资产 parse → 测试+覆盖率（`scripts/coverage.ps1`）→ `netops --help` → `netops doctor --out artifacts/doctor.json`。`coverage.ps1` 支持 `-FailUnder`（默认 75）和 `-NoHtml/-NoXml`。
-- 覆盖率配置 `.coveragerc`：`source=netops`，`omit=netops/tests/*`，`fail_under=75`；当前 **714 项测试（33 个文件）**；本地全量与 CI 均 **714 OK / 0 skip**，源代码覆盖 **80%**（11,015 行语句 / 2,236 未覆盖；`artifacts/coverage.xml` line-rate 0.7970），HTML 报告已生成（被 `.gitignore` 忽略）。
-- **硬件抓包测试与管道挂起（根因已隔离）**：装有 Npcap 的机器上，scapy 实时 sniff 可能残留 `NpcapHelper.exe` 继承 stdout，让 `pwsh ... | Select-Object` 等管道消费者等到超时。`test_capture_live.py` 的 3 项硬件 sniff 用例（valid/invalid filter、preset-stop capture）现在都在**子 Python 进程**里执行：`subprocess.run(..., stdout=DEVNULL, stderr=DEVNULL, timeout=45~60)`，父进程不再 import/调用 scapy 的 sniff，任何 NpcapHelper 都碰不到父进程的 stdout 管道；超时直接失败（不再静默卡住）。`scripts/coverage.ps1` **不再设置** `NETOPS_SKIP_LIVE_HW`，CI 跑满 714 项；`NETOPS_SKIP_LIVE_HW=1` 只保留为紧急人工跳过开关（3 项硬件检查）。
-- `requirements-dev.txt`：`scapy==2.8.0`、`coverage==7.17.3`、`pywin32==312`、`PyYAML==6.0.3`；`.gitignore` 忽略 `__pycache__`、`.coverage*`、`artifacts/`、`htmlcov/`、`build/`、`dist/`、`.cowork-temp/`、`netops/logs/`、`netops/config.json`、`netops/inventory.json`。
-- **GitHub 托管 CI 已实跑通过**：私有仓库 `guoyu901010/NetOps`（`main` + `v0.1.0` tag）；run [50765477852](https://github.com/guoyu901010/NetOps/actions/runs/50765477852) **success**——`windows-latest` + Python 3.13，`Ran 714 tests in 33.523s — OK (skipped=4)`（2 项安装器产物测试因无 dist 跳过 + 2 项无 Npcap 的硬件 sniff 跳过），覆盖率 79.70%，CLI/doctor 冒烟通过。
-  - 托管 runner 暴露并修复的两个问题：① IPv6 pcap 测试用裸 `Ether()` 被解析到不存在的“Microsoft Loopback Adapter” → 改为显式 src/dst MAC（`test_pcap_analyzer.py`）；② 账号 artifact 存储配额耗尽使 `upload-artifact` 步骤失败 → 3 个 upload 步骤加 `continue-on-error: true`（覆盖率仍打印在 job log；配额恢复后自动可传）。
-  - 另做过 clean-clone 本地模拟：`git clone --local` 到无 `dist/`/`artifacts/` 的临时目录 → `scripts/ci.ps1` exit 0、42.9s、`Ran 714 tests — OK (skipped=2)`；本机 pwsh 7 / Windows PowerShell 5.1、YAML/AST 校验均通过。CI 不构建安装器（需 PyInstaller/Inno/签名证书）。
+- 覆盖率配置 `.coveragerc`：`source=netops`，`omit=netops/tests/*`，`fail_under=75`；当前 **855 项测试（35 个文件）**；本地全量 855 OK（0 skip），覆盖率与最新托管 run 以 CI 输出为准（0.1.0 时为 79.70%）。
+- **硬件抓包测试与管道挂起（根因已隔离）**：`test_capture_live.py` 的 3 项硬件 sniff 用例在**子 Python 进程**执行（`stdout=DEVNULL, stderr=DEVNULL, timeout=45~60`）；`scripts/coverage.ps1` 不设 `NETOPS_SKIP_LIVE_HW`，本地全跑；`NETOPS_SKIP_LIVE_HW=1` 仅作紧急跳过开关。托管 runner 无 Npcap → 3 项 skip；`test_pcap_analyzer` 的 real-sample 测试需设置 `NETOPS_REAL_SAMPLE`（本地默认 `netops/logs/pcap/real-sample.pcapng`，被 gitignore），托管无样本 → 1 项 skip。
+- `.github/workflows/release.yml`：**手动** `workflow_dispatch`（`tag`、可选 `version`、`publish` 默认 false、`prerelease` 默认 true）。校验 tag 语义/版本一致/main 来源；`SIGN_PFX_BASE64`+`SIGN_PFX_PASSWORD` 同时存在则用 PFX 签名并要求 Authenticode `Valid`，否则 unsigned 构建；上传 zip/Setup/SHA256SUMS/LICENSE artifact；仅 `publish=true` 才用 `gh release create` 发布（拒绝覆盖 `v0.1.0`）。当前没有配置签名 secrets。
+- `requirements-dev.txt`：`scapy==2.8.0`、`coverage==7.17.3`、`pywin32==312`、`PyYAML==6.0.3`；`requirements-build.txt` 另加 `pyinstaller==6.22.3`、`pillow==12.3.0`、`cryptography==50.0.2`、`bcrypt==5.0.0`、`zstandard==0.25.0`。`.gitignore` 还忽略 `netops/known_hosts(.old)`、`NetOps.spec`。
+- **托管 CI 历史**：0.1.0（714 项）曾实跑全绿（main/tag run 50795982398 / 50796013651、50796804740）；0.2.0 的工作流（两个 job + Node24）在本次推送后于托管 runner 实跑，结果见仓库 Actions 页与 `HANDOVER.md` §23。
 
 ## 打包发布 / 安装 / 签名
 
-前置：`pip install -r requirements-build.txt`（含 dev 依赖 + PyInstaller 6.22.3 / Pillow 12.3.0）；安装器另需本机 Inno Setup 6.7.3（ISCC）。
-根目录 `build_dist.cmd`（或 `pwsh -File build_dist.ps1`）一键：跑全量测试 → PyInstaller 构建 GUI（onedir、windowed、内嵌 scapy，图标 + 渲染的版本信息）→ 复制用户可编辑文件（`action_codes.json`、`inventory.example.json` 等）与 `使用说明.txt` → `packaging/build_cli.ps1` 构建控制台 `NetOpsCLI.exe` 并合并 `_internal` → 压缩 `dist/NetOps-v<version>-win64.zip` → `packaging/build_installer.ps1 -AppVersion <version>`（Inno Setup 6）生成 `dist/NetOps-Setup.exe` → 写 `dist/SHA256SUMS.txt`。`-SkipInstaller` 可跳过安装器；无 ISCC 时只警告不中断便携包构建。
+前置：`pip install -r requirements-build.txt`（含 dev 依赖 + PyInstaller 6.22.3 / Pillow 12.3.0 + 传递依赖 pin）；安装器另需本机 Inno Setup 6.7.3（ISCC）。
+根目录 `build_dist.cmd`（或 `pwsh -File build_dist.ps1 [-Python <path>] [-NoSign] [-SkipInstaller]`）一键：跑全量测试 → PyInstaller 构建 GUI（onedir、windowed、内嵌 scapy，图标 + 渲染的版本信息）→ 复制用户可编辑文件（`action_codes.json`、`inventory.example.json` 等）、`使用说明.txt`、**`LICENSE` + `THIRD_PARTY_NOTICES.md` + `licenses/scapy-GPL-2.0.txt`** → `packaging/build_cli.ps1` 构建控制台 `NetOpsCLI.exe` 并合并 `_internal` → 压缩 `dist/NetOps-v<version>-win64.zip` → `packaging/build_installer.ps1 -AppVersion <version>`（Inno Setup 6）生成 `dist/NetOps-Setup.exe` → 写 `dist/SHA256SUMS.txt`。`-SkipInstaller` 可跳过安装器；无 ISCC 时只警告不中断便携包构建。Python 解析顺序：`-Python` → `NETOPS_PY` → PATH `python` → `%LOCALAPPDATA%\Programs\Python\Python313\python.exe` → `%ProgramFiles%\Python313\python.exe`。
 
-- **版本单一来源**：`netops/__init__.py::__version__`（当前 0.1.0）。`build_dist.ps1` 读取它并生成 `build/version_info.txt`（`packaging/version_info.txt` 为含 `@VERSION@/@VERSION4@/@VERSION_TUPLE@` 占位符的模板）、决定 zip 名，并把 `/DAppVersion=<version>` 传给 ISCC；`.iss` 内 `#define AppVersion "0.1.0"` 仅作独立运行 ISCC 的默认值，测试会核对它与 `__version__` 一致。改版本只需改 `__version__` 后重建（README/HANDOVER 文字可后补）。
+- **版本单一来源**：`netops/__init__.py::__version__`（当前 0.2.0）。`build_dist.ps1` 读取它并生成 `build/version_info.txt`（`packaging/version_info.txt` 为含 `@VERSION@/@VERSION4@/@VERSION_TUPLE@` 占位符的模板）、决定 zip 名，并把 `/DAppVersion=<version>` 传给 ISCC；`.iss` 内 `#define AppVersion "0.2.0"` 仅作独立运行 ISCC 的默认值，测试会核对它与 `__version__` 一致。改版本只需改 `__version__` 后重建（README/HANDOVER 文字可后补）。
 
 - **安装器**：`packaging/NetOps.iss`（Per-user `PrivilegesRequired=lowest`，默认装到 `{localappdata}\Programs\NetOps`；开始菜单快捷方式默认、桌面快捷方式可选；卸载保留用户日志/配置；`InfoAfterFile=安装说明.txt`；完成页含 Npcap 未随包/OEM 说明）。安装器产物约 29.7 MB（含 NetOps.exe + NetOpsCLI.exe），使用 ChineseSimplified.isl 中文界面。
 - **代码签名（本轮已签：自签开发证书）**：`packaging/sign_dist.ps1 -Pfx cert.pfx -PfxPassword *** [-TimestampUrl ...]` 或 `-Thumbprint <SHA1>`；有 signtool 用 signtool，否则用 Set-AuthenticodeSignature。`build_dist.ps1` 在打包前同时签 `NetOps.exe` + `NetOpsCLI.exe`，生成安装器后再签 `NetOps-Setup.exe`。
@@ -187,9 +191,12 @@ netops/
         pages_home.py pages_endpoint.py pages_device.py pages_pcap.py pages_history.py pages_settings.py
         onboarding.py tray.py（pywin32 可选） smoke.py __main__.py
   schema/*.json                    数据契约
-  tests/                           33 个 test_*.py（714 项）+ fixtures
-# 仓库根：scripts/ci.ps1 scripts/coverage.ps1 scripts/bench_pcap.py scripts/install-dev-cert.ps1 scripts/uninstall-dev-cert.ps1 scripts/new-dev-cert.ps1 requirements-dev.txt requirements-build.txt .coveragerc .gitignore
-#          .github/workflows/ci.yml  packaging/（NetOps.iss build_installer.ps1 build_cli.ps1 sign_dist.ps1 version_info.txt netops.ico 安装说明.txt dev-signing/）
+  tests/                           35 个 test_*.py（855 项）+ fixtures
+# 仓库根：README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md THIRD_PARTY_NOTICES.md HANDOVER.md docs/ARCHITECTURE.md
+#          scripts/ci.ps1 coverage.ps1 bench_pcap.py install-dev-cert.ps1 uninstall-dev-cert.ps1 new-dev-cert.ps1
+#                  netops_scheduled_check.ps1 register_netops_scheduled_task.ps1 unregister_netops_scheduled_task.ps1
+#          .github/workflows/{ci.yml,release.yml} .github/{dependabot.yml,pull_request_template.md,ISSUE_TEMPLATE/}
+#          packaging/（NetOps.iss build_installer.ps1 build_cli.ps1 sign_dist.ps1 version_info.txt netops.ico 安装说明.txt 使用说明.txt dev-signing/ licenses/ CERTIFICATES.md SIGNPATH.md SCHEDULING.md）
 ```
 
 ## 测试
@@ -199,7 +206,16 @@ netops/
 & $py -m unittest discover -s netops/tests -t . -v
 ```
 
-当前 714 个用例（33 个测试文件）：端点/设备/抓包/动作码表/冲突/覆盖度/厂家解析/SSH/漂移/批量/执行层/审计/历史/无头 GUI/交付体验；抓包覆盖专家锚点、IPv6 AAAA、DNS/TCP 耗时与慢流 Top、TLS 失败原因、回退 IPv6/TLS、异常卡片点击定位；修复闭环、诊断包、合规检查、多基线、在线批量/SNMP/巡检趋势；工程化覆盖 `test_gui_split.py` 9 项（冻结 AST 基线，无 skip）、`test_pcap_perf.py` 10 项 + `test_pcap_analyzer.py` +4、`test_engineering_assets.py` 16 项、`test_cli_entry.py` 12 项（打包 CLI 入口/脚本/合并）、安装器测试 15 项（含版本单一来源 3 项）、`test_signing_assets.py` 6 项（自签证书/脚本/文档/子进程隔离）、`test_cli_console_encoding.py` 2 项（GBK 控制台 √ 降级）。
+当前 **855 个用例（35 个测试文件）**：端点/设备/抓包/动作码表/冲突/覆盖度/厂家解析/SSH/漂移/批量/执行层/审计/历史/无头 GUI/交付体验；抓包覆盖专家锚点、IPv6 AAAA、DNS/TCP 耗时与慢流 Top、TLS 失败原因、回退 IPv6/TLS、异常卡片点击定位、大端/多 section/if_tsoffset、可配阈值；修复闭环、诊断包、合规检查、多基线、在线批量（硬超时/取消/进度/并发）、SNMP（GETBULK/IPv6/显式 community）、巡检趋势；安全（`test_security_hardening.py` 31 项：匿名化、bundle/报告/GUI 脱敏、SSH known_hosts）；定时巡检（`test_scheduled_tasks.py` 34 项）；工程化覆盖 `test_gui_split.py` 9 项（冻结 AST 基线，无 skip）、`test_engineering_assets.py` 29 项（CI/release workflow、Node24、无本机路径、Python 解析）、`test_cli_entry.py` 12 项、`test_signing_assets.py` 6 项、`test_cli_console_encoding.py` 2 项。
+
+## 0.2.0 新增配置 / 运维速查
+
+- **SSH 主机密钥**：`device.ssh_known_hosts`（默认 `netops/known_hosts`，相对 workspace；支持 `~`/绝对路径；inventory 单设备可覆盖）与 `device.ssh_host_key_checking`（默认 `accept-new`；`strict`/`yes`；`off`/`no` 仅隔离实验环境）。首次连接为 TOFU，请带外核对指纹；生产建议 `strict`。运行时文件已加入 `.gitignore`。
+- **SNMP**：`snmp_community`/`community` 必填（设备条目或 `cfg.snmp`/`cfg.device` 段）；`snmp_bulk_size` 默认 16（0=GETNEXT；v1 始终 GETNEXT）；`snmp_port`、`snmp_timeout`、`snmp_retries`、`snmp_version` 同前；v3 明确报错。
+- **在线批量**：`--hard-timeout`/`--batch-timeout`；核心 `collect_online_many(..., hard_timeout_s=, cancel_event=, cancel_cb=, progress_cb=)`；GUI 并发 1..16、进度、取消。
+- **抓包阈值**：`config.pcap.dns_slow_ms` / `pcap.tcp_slow_ms` / `pcap.raw_auto_min_bytes`；CLI `analyze-pcap`/`run` 的 `--dns-slow-ms` / `--tcp-slow-ms` / `--raw-auto-min-bytes`；环境变量 `NETOPS_RAW_AUTO_MIN_BYTES`（auto 引擎时生效）；`analyze_pcap(...)` 同名参数。GUI 目前使用默认值。
+- **无人值守**：见 [`packaging/SCHEDULING.md`](../packaging/SCHEDULING.md)（`scripts/netops_scheduled_check.ps1`、`register_netops_scheduled_task.ps1`、`unregister_netops_scheduled_task.ps1`；退出码 0 健康 / 1 需关注 / 2 错误 / 3 锁占用跳过）。脚本当前需从仓库获取，未随 zip/安装器分发。
+- **脱敏范围**：`bundle` ZIP、独立 HTML 报告、GUI 展示、`collect_from_file` 的 `intent.config` 与新采集的 security 段均已脱敏；`pcap` 附件原样、不脱敏（`manifest.json` 标记 `pcap_attachment_redacted: false`）；本地原始 incident/audit 仍保留原文。
 
 ## 许可
 

@@ -18,6 +18,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from netops import __version__
+
 ROOT = Path(__file__).resolve().parents[2]
 ENTRY = ROOT / "netops_cli_entry.py"
 BUILD_SCRIPT = ROOT / "packaging" / "build_cli.ps1"
@@ -108,7 +110,7 @@ class EntryPointTests(unittest.TestCase):
             self.assertIn(command, proc.stdout)
         proc = _run_entry("--version")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("netops 0.1.0", proc.stdout)
+        self.assertIn("netops %s" % __version__, proc.stdout)
 
 
 class BuildCliScriptStaticTests(unittest.TestCase):

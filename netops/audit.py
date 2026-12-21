@@ -444,8 +444,14 @@ def _retest_origin_section(inc: dict[str, Any]) -> str:
 
 
 def report_html(incident: dict) -> str:
-    """把一条 incident 渲染为自包含的 HTML 报告（内联 CSS，全部数据做 HTML 转义）。"""
+    """把一条 incident 渲染为自包含的 HTML 报告（内联 CSS，全部数据做 HTML 转义）。
+
+    渲染前会先对已知敏感值（SNMP community、明文/可逆口令、SNMPv3 密钥、
+    代理 URL 凭据等）做脱敏（``<REDACTED>``），原始 incident 不被修改。
+    """
     inc = incident if isinstance(incident, dict) else {}
+    from .bundle import redact_secrets  # local import: avoid an import cycle at module load
+    inc = redact_secrets(inc)
     dec = inc.get("decision") if isinstance(inc.get("decision"), dict) else {}
 
     diagnosis = dec.get("diagnosis") or "未知"
@@ -505,7 +511,10 @@ def report_html(incident: dict) -> str:
 
 
 def export_report(incident: dict, logs_dir: str | Path) -> Path:
-    """导出 HTML 报告到 logs_dir/reports/<incident id>.html（已存在则加 -1/-2 后缀，绝不覆盖）。"""
+    """导出 HTML 报告到 logs_dir/reports/<incident id>.html（已存在则加 -1/-2 后缀，绝不覆盖）。
+
+    报告内容经 :func:`report_html` 脱敏；原始 incident 文件不被修改。
+    """
     inc = incident if isinstance(incident, dict) else {}
     reports = Path(logs_dir) / "reports"
     reports.mkdir(parents=True, exist_ok=True)

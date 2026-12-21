@@ -21,12 +21,15 @@ venv/
 build/
 dist/
 *.egg-info/
+NetOps.spec
 
 # NetOps runtime state and local logs (generated while the app runs)
 .cowork-temp/
 netops/logs/
 netops/config.json
 netops/inventory.json
+netops/known_hosts
+netops/known_hosts.old
 
 # OS / editor noise
 Thumbs.db

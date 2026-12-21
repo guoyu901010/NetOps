@@ -1,0 +1,64 @@
+name: "Feature request / 功能建议"
+description: "Suggest an improvement or a new capability for NetOps / 提出改进或新功能建议"
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for your suggestion! NetOps is a **Windows desktop, local-first, read-only-by-default** network diagnosis tool. Before proposing a feature, please read the scope and known limits in [`netops/README.md`](https://github.com/guoyu901010/NetOps/blob/main/netops/README.md) and [`HANDOVER.md`](https://github.com/guoyu901010/NetOps/blob/main/HANDOVER.md).
+        Security problems belong in [GitHub Security Advisories](https://github.com/guoyu901010/NetOps/security/advisories/new) — not in a public issue.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: "Pre-flight checks / 提交前确认"
+      options:
+        - label: "I searched existing issues and the docs, and this is not already planned or listed as a known limitation. / 我已搜索现有 issue 与文档，确认这不是已计划或已知限制。"
+          required: true
+        - label: "This request is not a security vulnerability report. / 本建议不是安全漏洞报告。"
+          required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Area / 领域"
+      options:
+        - "Endpoint checks / 本机体检"
+        - "Device config analysis / 设备配置分析"
+        - "Online collection (SSH / SNMP) / 在线采集"
+        - "Packet capture or pcap analysis / 抓包分析"
+        - "Remediation, retest, history or bundle / 修复闭环、历史与诊断包"
+        - "GUI or UX / 界面与体验"
+        - "CLI, packaging, CI or docs / CLI、打包、CI 与文档"
+        - "Other / 其他"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem or use case / 要解决的问题或场景"
+      description: "What are you trying to do, and what makes it hard today? / 你想完成什么？现在哪里不方便？"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed solution / 建议方案"
+      description: "Describe the behavior or interface you would like. / 描述期望的行为或接口。"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives considered / 考虑过的替代方案"
+      description: "Existing workarounds, other tools, or simpler options. / 现有绕行方式、其他工具或更简单的方案。"
+  - type: textarea
+    id: scope
+    attributes:
+      label: "Scope and safety / 范围与安全影响"
+      description: "Does it need new network access, administrator rights, new third-party dependencies, or changes to the allow-listed actions? / 是否需要新的网络访问、管理员权限、新第三方依赖，或改动白名单动作？"
+      placeholder: "Default NetOps is read-only: no device configuration is pushed. Only ACT_NOOP / ACT_DNS_REPAIR / ACT_PROXY_FIX are executed locally, after explicit confirmation. / 默认只读，仅 3 个白名单本机动作在人工确认后执行。"
+  - type: textarea
+    id: additional
+    attributes:
+      label: "Additional context / 补充信息"
+      description: "Mockups, example commands, links to vendor docs, etc. Do not include secrets or real customer data. / 截图、示例命令、厂商文档链接等；不要包含敏感信息。"

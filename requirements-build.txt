@@ -3,8 +3,17 @@
 # Includes unit/CI dev deps plus PyInstaller/Pillow used by build_dist.ps1.
 #
 # Native prerequisite (not pip-installable): Inno Setup 6.7.3 (ISCC.exe)
-#   https://jrsoftware.org/isdl.php  -- required only for dist/NetOps-Setup.exe.
-#   Override the location with packaging/build_installer.ps1 -Iscc <path>.
+#   Required only for dist/NetOps-Setup.exe.  CI (.github/workflows/ci.yml and
+#   release.yml) installs the official 6.7.3 release installer pinned by SHA-256:
+#   https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe
+#   Manual install: https://jrsoftware.org/isdl.php  (or pass
+#   packaging/build_installer.ps1 -Iscc <path> to override the ISCC.exe location).
 -r requirements-dev.txt
 pyinstaller==6.22.3
 pillow==12.3.0
+# Transitive modules that PyInstaller collects through scapy's optional features and
+# that therefore end up in dist/NetOps/_internal unless pinned/excluded; pin them so the
+# shipped bundle is reproducible (see THIRD_PARTY_NOTICES.md).
+cryptography==50.0.2
+bcrypt==5.0.0
+zstandard==0.25.0

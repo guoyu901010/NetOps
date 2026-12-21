@@ -7,7 +7,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -120,9 +122,23 @@ def cmd_capture(args, cfg) -> int:
     return 0 if res.get("ok") else 2
 
 
+def _pcap_options(args, cfg) -> dict:
+    """CLI flag > config.pcap > analyzer defaults for pcap tuning knobs."""
+    section = cfg.get("pcap") if isinstance(cfg, dict) else None
+    section = section if isinstance(section, dict) else {}
+    out = {}
+    for key in ("dns_slow_ms", "tcp_slow_ms", "raw_auto_min_bytes"):
+        value = getattr(args, key, None)
+        if value is None:
+            value = section.get(key)
+        if value is not None:
+            out[key] = value
+    return out
+
+
 def cmd_analyze_pcap(args, cfg) -> int:
     from .pcap.analyzer import analyze_pcap
-    ev = analyze_pcap(args.file, target=args.target, max_packets=args.max_packets)
+    ev = analyze_pcap(args.file, target=args.target, max_packets=args.max_packets, **_pcap_options(args, cfg))
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -339,15 +355,72 @@ def cmd_doctor(args, cfg) -> int:
     return 0
 
 
+def _sigint_cancel_handler(cancel_event: threading.Event, previous: Any):
+    """First Ctrl+C -> set the cancel event; second -> hard KeyboardInterrupt."""
+    def _handler(signum, frame):
+        if cancel_event.is_set():
+            try:
+                signal.signal(signal.SIGINT, previous if previous is not None else signal.SIG_DFL)
+            except Exception:  # noqa: BLE001
+                pass
+            raise KeyboardInterrupt
+        cancel_event.set()
+
+    return _handler
+
+
+def _install_sigint_cancel(cancel_event: threading.Event) -> tuple[Any, bool]:
+    """Install the graceful-Ctrl+C handler when running on the main thread."""
+    try:
+        previous = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, _sigint_cancel_handler(cancel_event, previous))
+        return previous, True
+    except (ValueError, OSError, AttributeError):
+        return None, False
+
+
+def _restore_sigint(previous: Any, installed: bool) -> None:
+    if not installed:
+        return
+    try:
+        signal.signal(signal.SIGINT, previous)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def cmd_online_batch(args, cfg) -> int:
-    """Collect every device in inventory concurrently (SSH/SNMP) with per-device diagnosis."""
+    """Collect every device in inventory concurrently (SSH/SNMP) with per-device diagnosis.
+
+    ``--timeout`` keeps its original meaning (per-connection SSH/SNMP timeout
+    override in the per-task config copy). ``--hard-timeout`` / ``--batch-timeout``
+    add an overall wall-clock budget for the whole batch: devices that have not
+    finished when it expires are reported as ``ok=False`` / 采集失败 / timed_out
+    and the command returns promptly. The first Ctrl+C sets the cancellation
+    event: partial results are printed (uncollected devices are marked
+    cancelled), then the command exits 1. A second Ctrl+C falls back to the
+    normal interrupt exit code 130.
+    """
     from .collect.online_batch import analyze_inventory
-    res = analyze_inventory(
-        cfg, inventory_path=getattr(args, "inventory", None),
-        workers=getattr(args, "workers", 4),
-        timeout_s=getattr(args, "timeout", None),
-        table_path=_table_path(args, cfg),
-    )
+    cancel_event = threading.Event()
+    previous_sigint, sigint_installed = _install_sigint_cancel(cancel_event)
+    try:
+        res = analyze_inventory(
+            cfg, inventory_path=getattr(args, "inventory", None),
+            workers=getattr(args, "workers", 4),
+            timeout_s=getattr(args, "timeout", None),
+            hard_timeout_s=getattr(args, "hard_timeout", None),
+            cancel_event=cancel_event,
+            table_path=_table_path(args, cfg),
+        )
+    finally:
+        _restore_sigint(previous_sigint, sigint_installed)
+    cancelled = int(res.get("cancelled") or 0)
+    timed_out = int(res.get("timed_out") or 0)
+    if cancelled:
+        print(f"note: 已取消，{cancelled} 台设备未完成采集（已按「采集失败」记录）。", file=sys.stderr)
+    if timed_out:
+        print(f"note: 批次硬超时（{res.get('hard_timeout_s')} 秒），{timed_out} 台设备未完成采集（已按「采集失败」记录）。",
+              file=sys.stderr)
     if getattr(args, "out", None):
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -423,9 +496,10 @@ def run_once(args, cfg) -> dict:
         if dev:
             bundle["device"] = dv.collect_online(dev, cfg)
 
+    pcap_kw = _pcap_options(args, cfg)
     if args.pcap_file:
         from .pcap.analyzer import analyze_pcap
-        bundle["pcap"] = analyze_pcap(args.pcap_file, target=args.target, max_packets=args.max_packets)
+        bundle["pcap"] = analyze_pcap(args.pcap_file, target=args.target, max_packets=args.max_packets, **pcap_kw)
     elif args.capture:
         from .capture import live
         from .pcap.analyzer import analyze_pcap
@@ -440,7 +514,7 @@ def run_once(args, cfg) -> dict:
         )
         extra["capture"] = res
         if res.get("ok"):
-            bundle["pcap"] = analyze_pcap(res["out"], target=args.target, max_packets=args.max_packets)
+            bundle["pcap"] = analyze_pcap(res["out"], target=args.target, max_packets=args.max_packets, **pcap_kw)
 
     decision = decide(bundle, table_path=_table_path(args, cfg))
 
@@ -568,7 +642,11 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("online-batch", help="collect all inventory devices concurrently (SSH/SNMP) and diagnose each")
     c.add_argument("--inventory", default=None, help="device inventory JSON path (default: cfg paths.inventory)")
     c.add_argument("--workers", type=int, default=4, help="max concurrent device collections (default 4)")
-    c.add_argument("--timeout", type=float, default=None, help="per-device timeout override in seconds")
+    c.add_argument("--timeout", type=float, default=None,
+                   help="per-device SSH/SNMP connection timeout override in seconds (config-level; does not stop hung tasks)")
+    c.add_argument("--hard-timeout", "--batch-timeout", dest="hard_timeout", type=float,
+                   default=None, metavar="SECONDS",
+                   help="overall wall-clock budget for the whole batch in seconds; unfinished devices become 采集失败 (default: no limit)")
     c.add_argument("--action-table", default=None)
     c.add_argument("--out", default=None)
     c.set_defaults(func=cmd_online_batch)
@@ -596,6 +674,9 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("file")
     c.add_argument("--target", default=None, help="host[:port] filter")
     c.add_argument("--max-packets", type=int, default=None)
+    c.add_argument("--dns-slow-ms", type=float, default=None, help="DNS slow-query threshold in ms (default 500 / config pcap.dns_slow_ms)")
+    c.add_argument("--tcp-slow-ms", type=float, default=None, help="TCP connect slow threshold in ms (default 1000 / config pcap.tcp_slow_ms)")
+    c.add_argument("--raw-auto-min-bytes", type=int, default=None, help="min file size for auto raw engine (default 524288 / config pcap.raw_auto_min_bytes)")
     c.add_argument("--out", default=None)
     c.set_defaults(func=cmd_analyze_pcap)
 
@@ -616,6 +697,9 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--pcap-file", default=None)
     c.add_argument("--target", default=None)
     c.add_argument("--max-packets", type=int, default=None)
+    c.add_argument("--dns-slow-ms", type=float, default=None)
+    c.add_argument("--tcp-slow-ms", type=float, default=None)
+    c.add_argument("--raw-auto-min-bytes", type=int, default=None)
     c.add_argument("--capture", action="store_true")
     c.add_argument("--capture-out", default=None)
     c.add_argument("--iface", default=None)

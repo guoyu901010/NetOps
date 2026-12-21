@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Report a security vulnerability privately / 私下报告安全漏洞"
+    url: https://github.com/guoyu901010/NetOps/security/advisories/new
+    about: "Please do not open a public issue for security problems. Use GitHub Security Advisories (see SECURITY.md). / 安全漏洞请勿公开提交，请通过 GitHub Security Advisories 私下报告。"
+  - name: "Usage, commands and known limits / 使用文档与已知限制"
+    url: https://github.com/guoyu901010/NetOps/blob/main/netops/README.md
+    about: "Read the full usage guide, data contracts, vendor support and limitations before opening an issue. / 提交 issue 前请先阅读完整用法、数据契约、厂家支持与限制。"
+  - name: "Architecture and trust boundaries / 架构与信任边界"
+    url: https://github.com/guoyu901010/NetOps/blob/main/docs/ARCHITECTURE.md
+    about: "Understand modules, data flow, secrets handling and the read-only trust model. / 了解模块、数据流、敏感数据处理与只读信任模型。"
+  - name: "Releases and SHA256SUMS / 发布包与校验和"
+    url: https://github.com/guoyu901010/NetOps/releases
+    about: "Download prebuilt packages and verify checksums. / 下载预构建包并核对校验和。"

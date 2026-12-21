@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import inspect
+import queue
+import threading
 from pathlib import Path
 
 import tkinter as tk
@@ -43,10 +45,33 @@ class DeviceMixin:
         _btn(r2, "清空", lambda: self.var_dev_intent.set(""), kind="ghost").pack(side="left")
 
         r3 = tk.Frame(box, bg=CARD)
-        r3.pack(fill="x", padx=16, pady=(0, 14))
+        r3.pack(fill="x", padx=16, pady=(0, 4))
         tk.Label(r3, text="在线采集（读取 inventory.json，只读 SSH/SNMP，并发采集全部设备）：",
                  font=FONT, bg=CARD, fg=MUTED).pack(side="left")
-        _btn(r3, "在线采集全部设备", self._run_online_batch, kind="info").pack(side="left", padx=(8, 0))
+        self.online_btn = _btn(r3, "在线采集全部设备", self._run_online_batch, kind="info")
+        self.online_btn.pack(side="left", padx=(8, 0))
+        self.online_cancel_btn = _btn(r3, "取消", self._cancel_online_batch, kind="ghost")
+        self.online_cancel_btn.configure(state="disabled")
+        self.online_cancel_btn.pack(side="left", padx=(6, 0))
+        r4 = tk.Frame(box, bg=CARD)
+        r4.pack(fill="x", padx=16, pady=(0, 14))
+        tk.Label(r4, text="并发：", font=FONT, bg=CARD, fg=MUTED).pack(side="left")
+        self.var_online_workers = tk.StringVar(value="4")
+        self.online_workers_spin = ttk.Spinbox(
+            r4, from_=1, to=16, increment=1, width=4, textvariable=self.var_online_workers,
+            font=FONT, justify="center")
+        self.online_workers_spin.pack(side="left", padx=(4, 14))
+        tk.Label(r4, text="在线采集进度：", font=FONT, bg=CARD, fg=MUTED).pack(side="left")
+        self.online_progress_lbl = tk.Label(r4, text="已处理 0/0", font=FONT, bg=CARD, fg=MUTED)
+        self.online_progress_lbl.pack(side="left", padx=(4, 0))
+        self.online_progressbar = ttk.Progressbar(r4, mode="determinate", length=220, maximum=1)
+        self.online_progressbar.pack(side="left", padx=(8, 0))
+        # Online-batch run state (only touched from the Tk main thread; the
+        # worker thread reports progress through _online_progress_q).
+        self._online_cancel_event: threading.Event | None = None
+        self._online_progress_q: queue.Queue = queue.Queue()
+        self._online_batch_active = False
+        self._online_run_id = 0
 
         self.dev_summary = tk.Label(page, text="", font=FONT, bg=BG, fg=MUTED, anchor="w", justify="left")
         self.dev_summary.pack(fill="x", padx=26, pady=(0, 4))
@@ -350,8 +375,73 @@ class DeviceMixin:
         rel = paths.get("inventory") if isinstance(paths, dict) else None
         return resolve_path(rel or "netops/inventory.json")
 
+    def _online_workers_value(self) -> int:
+        """Read the concurrency spinbox, clamped to 1..16 (default 4 on bad input)."""
+        try:
+            value = int(str(self.var_online_workers.get()).strip())
+        except (tk.TclError, TypeError, ValueError):
+            value = 4
+        return max(1, min(16, value))
+
+    def _set_online_controls(self, running: bool) -> None:
+        """Enable/disable the online-batch buttons and workers spinbox."""
+        try:
+            self.online_btn.configure(state="disabled" if running else "normal")
+            self.online_cancel_btn.configure(state="normal" if running else "disabled")
+            self.online_workers_spin.configure(state="disabled" if running else "normal")
+        except tk.TclError:
+            pass
+
+    def _cancel_online_batch(self):
+        """Ask the running online batch to stop (thread-safe event), never block the UI."""
+        event = getattr(self, "_online_cancel_event", None)
+        if event is None or not getattr(self, "_online_batch_active", False):
+            return
+        event.set()
+        try:
+            self.online_cancel_btn.configure(state="disabled")
+            current = str(self.online_progress_lbl.cget("text"))
+            if "取消" not in current:
+                self.online_progress_lbl.configure(text=f"{current}（正在取消…）")
+        except tk.TclError:
+            pass
+
+    def _poll_online_progress(self, run_id: int | None = None):
+        """Tk main-thread poller: drain worker progress events into the label/progressbar."""
+        if run_id is None:
+            run_id = getattr(self, "_online_run_id", 0)
+        if (not getattr(self, "_online_batch_active", False)
+                or run_id != getattr(self, "_online_run_id", 0)):
+            return
+        latest = None
+        try:
+            while True:
+                done, total, _item = self._online_progress_q.get_nowait()
+                latest = (done, total)
+        except queue.Empty:
+            pass
+        except Exception:  # noqa: BLE001 - never let a bad progress entry break the UI
+            latest = None
+        if latest is not None:
+            done, total = latest
+            try:
+                self.online_progress_lbl.configure(text=f"已处理 {done}/{total}")
+                self.online_progressbar.configure(maximum=max(1, int(total)), value=int(done))
+            except (tk.TclError, ValueError):
+                pass
+        try:
+            self.root.after(100, lambda: self._poll_online_progress(run_id))
+        except tk.TclError:
+            pass
+
     def _run_online_batch(self):
-        """Collect every device in inventory.json (read-only SSH/SNMP, concurrent) and show it in the batch table."""
+        """Collect every device in inventory.json (read-only SSH/SNMP, concurrent) and show it in the batch table.
+
+        Workers come from the 1..16 spinbox (default 4); progress is reported
+        through a queue polled on the Tk main thread; the 取消 button sets the
+        cancel event so ``analyze_inventory`` returns promptly with the remaining
+        devices marked cancelled.
+        """
         inv = self._inventory_path()
         if not inv.exists():
             messagebox.showinfo(
@@ -359,15 +449,51 @@ class DeviceMixin:
                 f"未找到设备清单：{inv}\n请复制 netops/inventory.example.json 为 inventory.json 并填写设备。",
                 parent=self.root)
             return
+        if getattr(self, "_busy", False):
+            messagebox.showinfo("请稍候", "已有任务正在运行，请等待完成。", parent=self.root)
+            return
+        cfg = self.cfg
+        workers = self._online_workers_value()
+        try:
+            self.var_online_workers.set(str(workers))
+        except tk.TclError:
+            pass
+        cancel_event = threading.Event()
+        progress_q: queue.Queue = queue.Queue()
+        self._online_cancel_event = cancel_event
+        self._online_progress_q = progress_q
+        self._online_run_id = int(getattr(self, "_online_run_id", 0)) + 1
+        run_id = self._online_run_id
+        self._online_batch_active = True
+        self._set_online_controls(True)
+        try:
+            self.online_progress_lbl.configure(text="已处理 0/0")
+            self.online_progressbar.configure(maximum=1, value=0)
+        except tk.TclError:
+            pass
+
+        def on_progress(done, total, _item):
+            # Runs on the worker thread: only enqueue, never touch Tk here.
+            try:
+                progress_q.put_nowait((done, total, _item))
+            except Exception:  # noqa: BLE001
+                pass
 
         def work():
             try:
                 from ..collect.online_batch import analyze_inventory
             except Exception as exc:  # noqa: BLE001
                 raise RuntimeError(f"在线批量采集功能暂不可用（缺少 netops.collect.online_batch）：{exc}") from exc
-            return analyze_inventory(self.cfg, workers=4)
+            return analyze_inventory(cfg, workers=workers, cancel_event=cancel_event,
+                                     progress_cb=on_progress)
+
+        def cleanup():
+            self._online_batch_active = False
+            self._online_cancel_event = None
+            self._set_online_controls(False)
 
         def done(res):
+            cleanup()
             if not isinstance(res, dict):
                 res = {}
             items = list(res.get("items") or [])
@@ -386,14 +512,42 @@ class DeviceMixin:
             faults = summary.get("faults")
             if faults is None:
                 faults = max(0, int(total) - int(healthy))
+            cancelled = res.get("cancelled")
+            if cancelled is None:
+                cancelled = sum(1 for it in items if isinstance(it, dict) and it.get("cancelled"))
+            timed_out = res.get("timed_out")
+            if timed_out is None:
+                timed_out = sum(1 for it in items if isinstance(it, dict) and it.get("timed_out"))
             info_text = f"在线采集：共 {total} 台，成功 {ok}，失败 {failed}，正常 {healthy}，异常 {faults}。"
+            if cancelled:
+                info_text += f"已取消 {cancelled} 台（未完成的设备未采集）。"
+            if timed_out:
+                info_text += f"批次硬超时 {timed_out} 台（未在时限内完成）。"
             if items:
                 info_text += "点击任意一行查看该设备的配置总结、问题与合规检查。"
             else:
                 info_text += "未获取到设备，请检查 inventory.json 中的设备配置。"
+            final_text = f"已处理 {total}/{total}"
+            if cancelled:
+                final_text += f"（已取消 {cancelled}）"
+            if timed_out:
+                final_text += f"（硬超时 {timed_out}）"
+            try:
+                self.online_progress_lbl.configure(text=final_text)
+                self.online_progressbar.configure(maximum=max(1, int(total)), value=int(total))
+            except (tk.TclError, ValueError):
+                pass
             self._populate_device_batch(res, info_text)
 
-        self._run_bg("在线采集全部设备", work, done)
+        def failed(_exc, _tb):
+            cleanup()
+            try:
+                self.online_progress_lbl.configure(text="在线采集失败")
+            except tk.TclError:
+                pass
+
+        self.root.after(100, lambda: self._poll_online_progress(run_id))
+        self._run_bg("在线采集全部设备", work, done, on_error=failed)
 
     def _on_dev_batch_select(self, _event=None):
         sel = self.dev_batch_tree.selection()
@@ -413,4 +567,3 @@ class DeviceMixin:
     def _allow_contains(allow, vlan):
         from ..device.huawei_vrp import allow_contains
         return allow_contains(allow, vlan)
-

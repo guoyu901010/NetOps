@@ -8,7 +8,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from ..config import load_config
+from ..bundle import redact_secrets, redact_text
+from ..config import load_config, resolve_path
 from ..device import registry
 
 ONLINE_COMMANDS = list(registry.commands_for("huawei_vrp"))
@@ -71,11 +72,16 @@ def _evidence(*, parsed: dict[str, Any], mode: str, source: str, brief: list | N
 
 
 def _parse_security(text: str) -> dict[str, Any]:
-    """Best-effort security/compliance extraction (never aborts collection)."""
+    """Best-effort security/compliance extraction (never aborts collection).
+
+    SNMP community / SNMPv3 auth-priv secrets are replaced with ``<REDACTED>``
+    before the lines enter the evidence: the raw config text is never stored
+    in evidence, so the diagnosis package itself must not persist them either.
+    """
     try:
         from ..device.compliance import parse_security
         result = parse_security(text)
-        return result if isinstance(result, dict) else {}
+        return redact_secrets(result) if isinstance(result, dict) else {}
     except Exception:
         return {}
 
@@ -113,7 +119,7 @@ def collect_from_file(path: str | Path, intent_file: str | Path | None = None,
             chosen, info = None, {"reason": f"基线自动选择失败: {type(exc).__name__}: {exc}"}
         if isinstance(chosen, dict) and chosen.get("text"):
             intent = {
-                "config": chosen.get("text") or "",
+                "config": redact_text(chosen.get("text") or ""),
                 "source": f"file:{chosen.get('path')}",
                 "auto": True,
                 "matched_by": info.get("matched_by"),
@@ -126,7 +132,7 @@ def collect_from_file(path: str | Path, intent_file: str | Path | None = None,
     elif intent_file:
         ip = Path(intent_file)
         try:
-            intent = {"config": _read_text(ip), "source": f"file:{ip}"}
+            intent = {"config": redact_text(_read_text(ip)), "source": f"file:{ip}"}
         except Exception as exc:  # unreadable baseline must not abort collection
             errors.append({"section": "intent",
                            "error": f"基线配置读取失败: {type(exc).__name__}: {exc}"})
@@ -146,19 +152,98 @@ def _ssh_exe() -> str | None:
     )
 
 
-def _ssh_base_args(ssh: str, device_conf: dict[str, Any], timeout: int) -> list[str]:
+# ---------------------------- SSH host-key verification ----------------------------
+
+#: Default persistent known_hosts location, relative to the workspace root.
+DEFAULT_KNOWN_HOSTS = "netops/known_hosts"
+#: Default host-key policy: trust on first use, then reject changed keys.
+DEFAULT_HOST_KEY_CHECKING = "accept-new"
+
+_HOST_KEY_MODE_MAP = {
+    "accept-new": "accept-new",
+    "accept_new": "accept-new",
+    "acceptnew": "accept-new",
+    "strict": "yes",
+    "yes": "yes",
+    "true": "yes",
+    "off": "no",
+    "no": "no",
+    "false": "no",
+    "insecure": "no",
+    "disabled": "no",
+}
+
+
+def _host_key_mode(raw: Any) -> str:
+    """Normalise ``ssh_host_key_checking`` to an OpenSSH StrictHostKeyChecking value.
+
+    Accepts ``accept-new`` (default), ``strict``/``yes``, and ``off``/``no``.
+    Unknown values fall back to the safe default ``accept-new``.
+    """
+    text = str(raw or "").strip().lower()
+    return _HOST_KEY_MODE_MAP.get(text, "accept-new")
+
+
+def _host_key_settings(cfg: dict[str, Any] | None,
+                       device_conf: dict[str, Any] | None = None) -> tuple[str, Path]:
+    """Return ``(StrictHostKeyChecking, known_hosts_path)`` for an SSH collection.
+
+    Resolution order: per-device inventory fields -> ``cfg["device"]`` ->
+    top-level ``cfg`` -> defaults (``accept-new`` + ``WORKSPACE/netops/known_hosts``).
+    Relative paths resolve against the workspace root; ``~`` expands to the
+    user profile (e.g. ``~/.ssh/known_hosts``).
+    """
+    cfg = cfg if isinstance(cfg, dict) else {}
+    device_conf = device_conf if isinstance(device_conf, dict) else {}
+    dev_cfg = cfg.get("device") if isinstance(cfg.get("device"), dict) else {}
+
+    def pick(key: str, default: Any = None) -> Any:
+        for source in (device_conf, dev_cfg, cfg):
+            if isinstance(source, dict) and source.get(key) not in (None, ""):
+                return source.get(key)
+        return default
+
+    mode = _host_key_mode(pick("ssh_host_key_checking", DEFAULT_HOST_KEY_CHECKING))
+    raw_path = pick("ssh_known_hosts", DEFAULT_KNOWN_HOSTS)
+    text = str(raw_path or DEFAULT_KNOWN_HOSTS).strip() or DEFAULT_KNOWN_HOSTS
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = resolve_path(path)
+    return mode, path
+
+
+def _ssh_known_hosts_arg(path: Path) -> str:
+    """Quote a known_hosts path for ``-o UserKnownHostsFile=...``."""
+    text = str(path).replace("\\", "/").replace("%", "%%")
+    if any(ch.isspace() for ch in text) or '"' in text:
+        text = '"' + text.replace('"', '\\"') + '"'
+    return text
+
+
+def _prepare_known_hosts(path: Path) -> None:
+    """Create the parent directory so ``accept-new`` can persist new host keys."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+
+
+def _ssh_base_args(ssh: str, device_conf: dict[str, Any], timeout: int,
+                   cfg: dict[str, Any] | None = None) -> list[str]:
     host = device_conf.get("host")
     user = device_conf.get("user")
     try:
         port = int(device_conf.get("port", 22))
     except (TypeError, ValueError):
         port = 22
+    checking, known_hosts = _host_key_settings(cfg, device_conf)
+    _prepare_known_hosts(known_hosts)
     args = [
         ssh, "-T",
         "-o", "BatchMode=yes",
         "-o", f"ConnectTimeout={timeout}",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "UserKnownHostsFile=NUL",
+        "-o", f"StrictHostKeyChecking={checking}",
+        "-o", f"UserKnownHostsFile={_ssh_known_hosts_arg(known_hosts)}",
         "-o", "LogLevel=ERROR",
         "-p", str(port),
     ]
@@ -263,10 +348,10 @@ def _extract_sections(text: str, cmds: list[str]) -> dict[str, str]:
 
 def _run_per_command(ssh: str, device_conf: dict[str, Any], timeout: int,
                      cmds: list[str], errors: list[dict[str, Any]],
-                     outputs: dict[str, str]) -> None:
+                     outputs: dict[str, str], cfg: dict[str, Any] | None = None) -> None:
     """Legacy fallback: one short-lived SSH session per command."""
     for cmd in cmds:
-        args = _ssh_base_args(ssh, device_conf, timeout) + [cmd]
+        args = _ssh_base_args(ssh, device_conf, timeout, cfg) + [cmd]
         try:
             proc = subprocess.run(
                 args, capture_output=True, text=True, encoding="utf-8",
@@ -322,7 +407,7 @@ def collect_online(device_conf: dict[str, Any], cfg: dict | None = None) -> dict
             combined_stdin = "\n".join([pager_cmd, version_cmd, brief_cmd, config_cmd, "quit"]) + "\n"
             try:
                 proc = subprocess.run(
-                    _ssh_base_args(ssh, device_conf, timeout),
+                    _ssh_base_args(ssh, device_conf, timeout, cfg),
                     capture_output=True, text=True, encoding="utf-8",
                     errors="replace", timeout=timeout + 8, input=combined_stdin,
                 )
@@ -357,7 +442,7 @@ def collect_online(device_conf: dict[str, Any], cfg: dict | None = None) -> dict
                 outputs.clear()
                 errors = [e for e in errors if e.get("section") != "parse"]
                 fallback_errors: list[dict[str, Any]] = []
-                _run_per_command(ssh, device_conf, timeout, cmds, fallback_errors, outputs)
+                _run_per_command(ssh, device_conf, timeout, cmds, fallback_errors, outputs, cfg)
                 if fallback_errors:
                     if combined_error:
                         errors.append(combined_error)

@@ -53,8 +53,8 @@ Get-Content dist\SHA256SUMS.txt
 - 已测：`-Thumbprint`（开发证书）签名 → Valid；`-Pfx` 的 PowerShell fallback 路径用一次性密码保护 PFX 副本签 `NetOps.exe` → Valid；
   `-VerifyOnly` 返回 0；自签 → UnknownError → 信任 → Valid 生命周期；`dev-signing/` 条件复制。
 - 未测：**signtool.exe 真实路径**（本机无 Windows SDK/signtool；参数已对照文档修正，逻辑与 signtool `/fd sha256 /f <pfx> /p <pwd> /tr <url> /td sha256 <file>` 一致）；真实 CA 证书（当前环境没有）。
-- CI（GitHub Actions）当前只跑测试/覆盖率/CLI/doctor，不构建安装器、不持有签名密钥。如要 CI 自动出包，可把 PFX 用 base64 放 repo secret，
-  在 workflow 里解码到临时目录后调用 `build_dist.ps1 -SignPfx ...`；不要把 PFX/密码提交进仓库。
+- CI（GitHub Actions）现有两个 job：`Tests and coverage` 与 `Build and installer`（Inno 6.7.3 → `build_dist.ps1 -NoSign` → 校验产物 → 安装器产物测试），不持有签名密钥。
+- 手动 `.github/workflows/release.yml`（`workflow_dispatch`）支持可选 repo secrets `SIGN_PFX_BASE64` 与 `SIGN_PFX_PASSWORD`：两者同时存在时解码到 `RUNNER_TEMP` → `build_dist.ps1 -SignPfx ...` → 要求 Authenticode `Valid` → always 清理；否则 unsigned。`publish=true` 才创建 GitHub Release（拒绝覆盖 `v0.1.0`）。不要把 PFX/密码提交进仓库；当前未配置 secrets，故 release workflow 尚未做真实证书签名验证。
 
 ## 5. 自签开发证书路径（仅内部试用）
 

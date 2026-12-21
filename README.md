@@ -11,15 +11,16 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 
 - **一键体检**：网卡、网关、DNS、系统代理、HTTPS/TCP 连通性；给出诊断、置信度、判断依据、处理建议。
 - **设备配置分析**：华为 VRP、H3C Comware、思科 IOS/XE、锐捷 RGOS、中兴 ZXROS、Juniper Junos 离线解析；规划基线漂移；8 类合规检查（仅建议，不下发）。
-- **在线只读采集**：SSH（单会话、`display/show`）与 SNMP v1/v2c（GET/GETNEXT，自实现 BER，无第三方依赖）；支持多设备批量并发。
-- **抓包深挖**：实时抓包（需另装 Npcap）或分析 pcap/pcapng；DNS/TCP 耗时、慢流 Top、TLS 握手失败原因、专家帧锚点；大文件自动走纯 Python raw 快速路径。
-- **修复闭环**：一键复测、撤销上次执行（`rollback`）、诊断包 ZIP（可脱敏分享）、执行时间线。
-- **交付体验**：Inno Setup 安装器、首次使用向导、Npcap 检测与官方下载引导、系统托盘、`NetOps.exe --selftest` 自检、`NetOpsCLI.exe` 命令行。
+- **在线只读采集**：SSH（单会话、`display/show`，默认持久 `known_hosts` + `accept-new` 主机密钥校验）与 SNMP v1/v2c（GET/GETNEXT/GETBULK，自实现 BER，无第三方依赖；**community 必须显式配置**，无默认 `public`；IPv6 字面量；SNMPv3/USM 暂不支持并明确报错）；多设备批量并发，整批硬超时/取消/进度，GUI 并发 1..16 可调。
+- **抓包深挖**：实时抓包（需另装 Npcap）或分析 pcap/pcapng；DNS/TCP 耗时、慢流 Top、TLS 握手失败原因、专家帧锚点；大文件自动走纯 Python raw 快速路径；慢阈值/raw 阈值可经配置、CLI 或 API 调整。
+- **修复闭环**：一键复测、撤销上次执行（`rollback`）、诊断包 ZIP（导出自动脱敏；pcap 附件原样，分享前请核对）、执行时间线。
+- **无人值守巡检**：Windows 任务计划脚本（`scripts/netops_scheduled_check.ps1` + 注册/注销脚本），无 GUI 也能做端点头检、可选 `online-batch` + `trend`，写 `netops/logs/scheduled/`，详见 [`packaging/SCHEDULING.md`](packaging/SCHEDULING.md)。
+- **交付体验**：Inno Setup 安装器、首次使用向导、Npcap 检测与官方下载引导、系统托盘、`NetOps.exe --selftest` 自检、`NetOpsCLI.exe` 命令行；安装包内含 MIT `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 scapy GPL-2.0 文本。
 - **隔离与只读**：证据、审计、历史记录（`incidents`、`audit.jsonl`、`reports`、`bundles`）全部在本机 `netops/logs/`。
 
 ## 快速开始
 
-预构建（v0.1.0，自签开发证书，**内部评估用**）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>。
+预构建见 [GitHub Releases](https://github.com/guoyu901010/NetOps/releases)（当前为自签开发证书，**内部评估用**；`v0.2.0` 候选构建待发布）。
 
 环境：Windows 10/11 x64；源码运行需 Python 3.13；实时抓包需自行安装 [Npcap](https://npcap.com/#download)（**不随本程序分发**，再分发需 Nmap 的 OEM 许可）。
 
@@ -27,7 +28,7 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 python -m pip install -r requirements-dev.txt
 python -m netops --help                 # CLI
 python -m netops.gui                    # 图形界面
-python -m unittest discover -s netops/tests -t .   # 714 tests
+python -m unittest discover -s netops/tests -t .   # 855 tests
 ```
 
 打包/安装器（需 Inno Setup 6.7.3 + `requirements-build.txt`）：
@@ -35,7 +36,8 @@ python -m unittest discover -s netops/tests -t .   # 714 tests
 ```powershell
 python -m pip install -r requirements-build.txt
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
-# 产出 dist\NetOps\、dist\NetOps-v0.1.0-win64.zip、dist\NetOps-Setup.exe、dist\SHA256SUMS.txt
+# 产出 dist\NetOps\、dist\NetOps-v0.2.0-win64.zip、dist\NetOps-Setup.exe、dist\SHA256SUMS.txt
+# 也可设置 NETOPS_PY 指定 Python，或 -Python <path>；CI 的 Build and installer job 会自动执行同等构建
 ```
 
 ## 文档
@@ -44,12 +46,22 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 - [`HANDOVER.md`](HANDOVER.md)：交接文档（当前状态、限制、踩坑、逐轮验证记录）。
 - [`packaging/CERTIFICATES.md`](packaging/CERTIFICATES.md)：代码签名说明（当前自签开发证书；对外受信证书接入清单）。
 - [`packaging/SIGNPATH.md`](packaging/SIGNPATH.md)：开源免费签名（SignPath Foundation）申请准备。
+- [`packaging/SCHEDULING.md`](packaging/SCHEDULING.md)：无人值守定时巡检（Windows 任务计划，无 GUI）。
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：架构、模块地图、数据流与信任边界。
+- [`CONTRIBUTING.md`](CONTRIBUTING.md)：开发环境、测试、fixtures 与 PR 约定（MIT，无需 CLA）。
+- [`SECURITY.md`](SECURITY.md)：安全策略、私下报告漏洞、敏感数据与 SSH/SNMP 安全建议。
+- [`CHANGELOG.md`](CHANGELOG.md)：版本变更记录（Keep a Changelog）。
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：第三方依赖许可与再分发注意（含 scapy GPL-2.0）。
 
 ## 测试与 CI
 
-- 全量：**714 项测试**（33 个文件），本地 0 skip；覆盖率约 80%（门槛 75%）。
+- 全量：**855 项测试**（35 个文件），本地 0 skip；覆盖率约 79%（门槛 75%，以本地 CI 输出为准）。
 - 本地：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（compile → JSON 资产 → 测试+覆盖率 → CLI --help → doctor）。
-- GitHub Actions：`.github/workflows/ci.yml`（`windows-latest` + Python 3.13）；托管 runner 实跑通过（`Ran 714 tests — OK (skipped=4)`，4 项为无 dist 的安装器产物测试与无 Npcap 的硬件 sniff）。
+- GitHub Actions（`.github/workflows/ci.yml`，`windows-latest` + Python 3.13，Actions Node24）：
+  - `Tests and coverage`：快速测试 + 覆盖率；
+  - `Build and installer`：安装 Inno Setup 6.7.3 → `build_dist.ps1 -NoSign` → 校验 zip/Setup/哈希 → 运行安装器产物测试；
+  - 另有手动 `.github/workflows/release.yml`（`workflow_dispatch`：tag/version/publish/prerelease；有 `SIGN_PFX_BASE64`+`SIGN_PFX_PASSWORD` secrets 时走 PFX 签名，否则 unsigned；`publish=true` 才创建 Release，且拒绝覆盖 `v0.1.0`）。
+  - 托管 runner 上会跳过无 `dist/` 的产物测试（test job）与无 Npcap 的硬件 sniff；build job 会实际跑安装器产物测试。具体以每次 run 的日志为准。
 
 ## 代码签名现状（重要）
 
@@ -61,10 +73,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 
 [MIT](LICENSE) © 2026 guoyu901010
 
-第三方依赖保留各自许可：`scapy`（GPL-2.0）、`pywin32`（PSF）、`Pillow`（HPND）等；详见各依赖发行说明。
+第三方依赖保留各自许可：`scapy`（GPL-2.0）、`pywin32`（PSF）、`Pillow`（HPND）等；详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。贡献即按 MIT 协议（无需 CLA），见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 ## 安全与隐私
 
 - 不联网、不上传任何数据（除“体检”时主动探测你在设置里填写的目标地址）。
 - 采集/审计/历史仅保存在本机 `netops/logs/`；`netops/config.json`、`netops/inventory.json`、日志与构建产物均不纳入 git。
-- 设备配置样例 `device_running_config.txt` 已把口令哈希替换为 `<REDACTED_DEVICE_HASH>`；仅作解析/合规测试样例。
+- 设备配置样例 `device_running_config.txt` 已**完全匿名化**：合成设备名/描述、RFC 5737 与 198.18.0.0/15 合成地址、口令哈希占位符 `<REDACTED_DEVICE_HASH>`；仅作解析/合规测试样例。
+- 诊断包 ZIP / HTML 报告 / GUI 导出会脱敏已知 secret（SNMP community、口令、代理凭据等）；pcap 附件不脱敏、脱敏为尽力而为；原始本地 `netops/logs/` 仍含诊断原文，请勿直接公开。
+- 漏洞报告请通过 GitHub Security Advisories 私下提交（勿公开 issue），详见 [`SECURITY.md`](SECURITY.md)；分享日志/报告/诊断包前请先脱敏。

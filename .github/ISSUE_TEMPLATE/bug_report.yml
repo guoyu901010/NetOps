@@ -1,0 +1,122 @@
+name: "Bug report / 问题反馈"
+description: "Report a reproducible defect in NetOps / 报告可复现的缺陷（请先脱敏）"
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve NetOps! Please fill in the details below so the issue can be reproduced.
+        If you are reporting a **security vulnerability**, do **not** open a public issue — use [GitHub Security Advisories](https://github.com/guoyu901010/NetOps/security/advisories/new) instead (see [SECURITY.md](https://github.com/guoyu901010/NetOps/blob/main/SECURITY.md)).
+
+        > ⚠️ **Redact before you post / 提交前请脱敏**：logs, screenshots and exported bundles may contain IP/MAC addresses, device names, SNMP community strings, password hashes, proxy settings, DNS queries or pcap payloads. Remove or replace anything sensitive. Never attach real `netops/config.json`, `netops/inventory.json`, private keys, device configs or raw bundles.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: "Pre-flight checks / 提交前确认"
+      options:
+        - label: "I searched existing issues and the docs (`netops/README.md`, `HANDOVER.md`) first. / 我已先搜索现有 issue 与文档。"
+          required: true
+        - label: "I removed secrets, credentials, real device configs, private keys, SNMP communities and unredacted pcaps/logs from this report. / 我已移除报告中的敏感信息与未脱敏数据。"
+          required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Component / 涉及模块"
+      options:
+        - "GUI (Tkinter) / 图形界面"
+        - "CLI (python -m netops or NetOpsCLI.exe) / 命令行"
+        - "Device config analysis / 设备配置分析"
+        - "Online collection (SSH / SNMP) / 在线采集"
+        - "Packet capture or pcap analysis / 抓包分析"
+        - "Installer or packaging / 安装与打包"
+        - "CI, build or docs / CI、构建与文档"
+        - "Other / 其他"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: "What happened? / 问题描述"
+      description: "A clear and concise description of the bug. / 简要描述发生了什么，以及问题的影响。"
+      placeholder: "When I ..., NetOps ... / 当我执行……时，NetOps……"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce / 复现步骤"
+      description: "Use synthetic/redacted data if possible. / 尽量使用合成或脱敏后的数据。"
+      placeholder: |
+        1. Open ... / 打开……
+        2. Select ... / 选择……
+        3. Observe ... / 观察到……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behavior / 期望行为"
+      description: "What did you expect to happen instead? / 你期望的结果是什么？"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "NetOps version / 版本"
+      description: "See the title bar, `NetOps.exe --version`, `NetOpsCLI.exe --version`, or the git commit. / 见版本号、命令输出或 commit。"
+      placeholder: "0.1.0 (commit 3904fa0) or v0.1.0 release zip"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: "Windows version / 系统版本"
+      placeholder: "Windows 11 24H2 x64 (or Windows 10 22H2 x64)"
+    validations:
+      required: true
+  - type: dropdown
+    id: install-mode
+    attributes:
+      label: "How are you running NetOps? / 运行方式"
+      options:
+        - "Installer (NetOps-Setup.exe) / 安装版"
+        - "Portable zip (NetOps.exe / NetOpsCLI.exe) / 便携版"
+        - "From source (python -m netops / netops.gui) / 源码运行"
+        - "Other / 其他"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: "Python version (source runs only) / Python 版本（仅源码运行）"
+      placeholder: "3.13.x — leave blank when using a prebuilt package / 预构建包可留空"
+  - type: dropdown
+    id: npcap
+    attributes:
+      label: "Is Npcap installed? / 是否安装 Npcap"
+      description: "Npcap is required for live capture only and is not bundled with NetOps. / Npcap 仅实时抓包需要，不随 NetOps 分发。"
+      options:
+        - "Yes / 是"
+        - "No / 否"
+        - "Not sure / 不确定"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Logs or screenshots (redacted) / 日志与截图（已脱敏）"
+      description: "Paste relevant `doctor` output, traceback text or screenshots. Do NOT paste raw pcap files, bundle ZIPs, `config.json`, `inventory.json` or full device configs. / 粘贴脱敏后的 doctor 输出、报错文本或截图；不要粘贴原始 pcap、诊断包、config/inventory 或完整设备配置。"
+      render: text
+  - type: textarea
+    id: additional
+    attributes:
+      label: "Additional context / 补充信息"
+      description: "Anything else that helps reproduce the issue (e.g. related config keys, network topology in generic terms). / 其他有助于复现的信息。"
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: "Confirmations / 确认"
+      options:
+        - label: "I understand that issues are handled on a best-effort basis and that real-device testing may not be reproducible in this repository. / 我理解 issue 按尽力而为处理，真机环境不一定可复现。"
+          required: false

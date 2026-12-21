@@ -11,6 +11,7 @@ import copy
 import datetime
 import json
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -93,6 +94,20 @@ class GuiHeadlessTests(unittest.TestCase):
         app._dev_paths = []
         app._dev_display = ""
         app._dev_batch_items = []
+        # online-batch controls/state must not leak between tests
+        app.var_online_workers.set("4")
+        app._online_batch_active = False
+        app._online_cancel_event = None
+        try:
+            while True:
+                app._online_progress_q.get_nowait()
+        except Exception:
+            pass
+        app.online_btn.configure(state="normal")
+        app.online_cancel_btn.configure(state="disabled")
+        app.online_workers_spin.configure(state="normal")
+        app.online_progress_lbl.configure(text="已处理 0/0")
+        app.online_progressbar.configure(maximum=1, value=0)
         app._pcap_convs = []
         app._capture_stop = None
         app._auto_last = None
@@ -542,6 +557,172 @@ class GuiHeadlessTests(unittest.TestCase):
         self.assertEqual(self.app.dev_batch_tree.selection(), ())
         self.assertIn("请选择上方列表", self.app.dev_card.lbl_title.cget("text"))
         self.assertEqual(self.app.dev_batch_detail.cget("text"), "")
+
+
+    def test_device_online_batch_controls_defaults_and_workers(self):
+        inv = self.tmpdir / "inventory.json"
+        inv.write_text(json.dumps({"devices": [{"name": "SW-A", "host": "192.0.2.1"}]}),
+                       encoding="utf-8")
+        self.app.cfg["paths"]["inventory"] = str(inv)
+        self.app.show_page("device")
+        self.root.update()
+        spin = self.app.online_workers_spin
+        self.assertEqual(float(spin.cget("from")), 1.0)
+        self.assertEqual(float(spin.cget("to")), 16.0)
+        self.assertEqual(self.app.var_online_workers.get(), "4")
+        self.assertEqual(self.app._online_workers_value(), 4)
+        self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "disabled")
+        self.assertEqual(str(self.app.online_btn.cget("state")), "normal")
+        self.assertEqual(self.app.online_progress_lbl.cget("text"), "已处理 0/0")
+        for raw, expected in (("1", 1), ("16", 16), ("0", 1), ("99", 16), ("-5", 1),
+                              ("abc", 4), ("", 4)):
+            with self.subTest(raw=raw):
+                self.app.var_online_workers.set(raw)
+                self.assertEqual(self.app._online_workers_value(), expected)
+        self.app.var_online_workers.set("7")
+        seen = {}
+
+        def fake_analyze(cfg, inventory_path=None, *, workers=4, timeout_s=None, **kw):
+            seen["workers"] = workers
+            seen["kw"] = dict(kw)
+            return {"schema": "netops.online-batch.v1",
+                    "summary": {"total": 1, "ok": 1, "failed": 0, "healthy": 1,
+                                "faults": 0, "by_diagnosis": {"正常": 1}},
+                    "items": []}
+
+        with mock.patch("netops.collect.online_batch.analyze_inventory", side_effect=fake_analyze), \
+                mock.patch("netops.gui.app.messagebox.showinfo"), \
+                mock.patch("netops.gui.app.messagebox.showerror"):
+            self.app._run_online_batch()
+            self._pump(15.0)
+        self.assertFalse(self.app._busy)
+        self.assertEqual(seen.get("workers"), 7)
+        self.assertIn("cancel_event", seen.get("kw", {}))
+        self.assertTrue(callable(seen.get("kw", {}).get("progress_cb")))
+        self.assertEqual(self.app.online_progress_lbl.cget("text"), "已处理 1/1")
+        self.assertEqual(str(self.app.online_btn.cget("state")), "normal")
+        self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "disabled")
+
+    def test_device_online_batch_progress_updates_and_controls_during_run(self):
+        inv = self.tmpdir / "inventory.json"
+        inv.write_text(json.dumps({"devices": [
+            {"name": "SW-A", "host": "192.0.2.1", "user": "ro"},
+            {"name": "SW-B", "host": "192.0.2.2", "user": "ro"},
+            {"name": "SW-C", "host": "192.0.2.3", "user": "ro"},
+        ]}), encoding="utf-8")
+        self.app.cfg["paths"]["inventory"] = str(inv)
+        self.app.var_online_workers.set("1")
+        ok_ev = json.loads((FIX / "device_healthy.json").read_text(encoding="utf-8"))
+        gate = threading.Event()
+        started = threading.Event()
+
+        def fake_collect(dev, cfg):
+            if dev["name"] == "SW-B":
+                started.set()
+                gate.wait(20)
+            return json.loads(json.dumps(ok_ev))
+
+        self.app.show_page("device")
+        self.root.update()
+        with mock.patch("netops.collect.online_batch.collect_online", side_effect=fake_collect), \
+                mock.patch("netops.gui.app.messagebox.showinfo"), \
+                mock.patch("netops.gui.app.messagebox.showerror"):
+            try:
+                self.app._run_online_batch()
+                self._pump(10.0, until=lambda: self.app.online_progress_lbl.cget("text") == "已处理 1/3")
+                self.assertTrue(started.wait(5))
+                self.assertTrue(self.app._busy)
+                self.assertEqual(str(self.app.online_btn.cget("state")), "disabled")
+                self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "normal")
+                self.assertEqual(str(self.app.online_workers_spin.cget("state")), "disabled")
+                self.assertEqual(self.app.online_progress_lbl.cget("text"), "已处理 1/3")
+                self.assertEqual(float(self.app.online_progressbar.cget("value")), 1.0)
+                gate.set()
+                self._pump(15.0)
+            finally:
+                gate.set()
+        self.assertFalse(self.app._busy)
+        self.assertEqual(self.app.online_progress_lbl.cget("text"), "已处理 3/3")
+        self.assertEqual(float(self.app.online_progressbar.cget("value")), 3.0)
+        self.assertEqual(str(self.app.online_btn.cget("state")), "normal")
+        self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "disabled")
+        self.assertEqual(str(self.app.online_workers_spin.cget("state")), "normal")
+        self.assertEqual(len(self.app._dev_batch_items), 3)
+        info = self.app.dev_batch_info.cget("text")
+        self.assertIn("共 3 台", info)
+        self.assertIn("成功 3", info)
+        self.assertNotIn("已取消", info)
+
+    def test_device_online_batch_cancel_button_stops_waiting(self):
+        inv = self.tmpdir / "inventory.json"
+        inv.write_text(json.dumps({"devices": [
+            {"name": "SW-A", "host": "192.0.2.1", "user": "ro"},
+            {"name": "SW-B", "host": "192.0.2.2", "user": "ro"},
+            {"name": "SW-C", "host": "192.0.2.3", "user": "ro"},
+        ]}), encoding="utf-8")
+        self.app.cfg["paths"]["inventory"] = str(inv)
+        self.app.var_online_workers.set("1")
+        ok_ev = json.loads((FIX / "device_healthy.json").read_text(encoding="utf-8"))
+        started = threading.Event()
+        release = threading.Event()
+
+        def fake_collect(dev, cfg):
+            if dev["name"] == "SW-B":
+                started.set()
+                release.wait(30)
+            return json.loads(json.dumps(ok_ev))
+
+        self.app.show_page("device")
+        self.root.update()
+        t0 = time.monotonic()
+        try:
+            with mock.patch("netops.collect.online_batch.collect_online", side_effect=fake_collect), \
+                    mock.patch("netops.gui.app.messagebox.showinfo"), \
+                    mock.patch("netops.gui.app.messagebox.showerror"):
+                self.app._run_online_batch()
+                self._pump(10.0, until=lambda: self.app.online_progress_lbl.cget("text") == "已处理 1/3")
+                self.assertTrue(started.wait(5))
+                event = self.app._online_cancel_event
+                self.assertIsNotNone(event)
+                self.assertFalse(event.is_set())
+                self.assertTrue(self.app._online_batch_active)
+                self.app.online_cancel_btn.invoke()
+                self.assertTrue(event.is_set())
+                self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "disabled")
+                self._pump(10.0)
+        finally:
+            release.set()
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 8.0, "取消 must not wait for the hung collector")
+        self.assertFalse(self.app._busy)
+        self.assertIsNone(self.app._online_cancel_event)
+        self.assertFalse(self.app._online_batch_active)
+        items = self.app._dev_batch_items
+        self.assertEqual([it["name"] for it in items], ["SW-A", "SW-B", "SW-C"])
+        self.assertEqual([it["ok"] for it in items], [True, False, False])
+        self.assertEqual([bool(it.get("cancelled")) for it in items], [False, True, True])
+        info = self.app.dev_batch_info.cget("text")
+        for part in ("共 3 台", "成功 1", "失败 2", "已取消 2 台"):
+            self.assertIn(part, info)
+        progress_text = str(self.app.online_progress_lbl.cget("text"))
+        self.assertIn("已处理 3/3", progress_text)
+        self.assertIn("已取消 2", progress_text)
+        self.assertEqual(str(self.app.online_btn.cget("state")), "normal")
+        self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "disabled")
+        self.assertEqual(str(self.app.online_workers_spin.cget("state")), "normal")
+        self.assertEqual(self.app.dev_batch_tree.get_children(), ("0", "1", "2"))
+        self.app.dev_batch_tree.selection_set("1")
+        self.root.update()
+        self.app._on_dev_batch_select()
+        self.assertIn("采集失败", self.app.dev_card.lbl_title.cget("text"))
+
+    def test_device_online_batch_cancel_without_active_run_is_noop(self):
+        self.app._online_cancel_event = None
+        self.app._online_batch_active = False
+        self.app._cancel_online_batch()
+        self.root.update()
+        self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "disabled")
+        self.assertEqual(self.app.online_progress_lbl.cget("text"), "已处理 0/0")
 
     # ---------------- compliance (device page + batch summary) ----------------
     def _find_widgets_by_text(self, widget, text):

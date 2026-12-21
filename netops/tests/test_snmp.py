@@ -6,7 +6,9 @@ and ``send_fn`` is always injected (or patched), so no UDP socket is opened.
 import datetime
 import json
 import socket
+import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from netops.collect import snmp
@@ -135,7 +137,7 @@ def _read_tlv(data, pos=0):
 
 
 def _parse_request(payload):
-    """Independently parse a GET/GETNEXT request built by the module."""
+    """Independently parse a GET/GETNEXT/GETBULK request built by the module."""
     outer_tag, body, end = _read_tlv(payload, 0)
     assert outer_tag == 0x30 and end == len(payload), "request outer TLV mismatch"
     vtag, vraw, p = _read_tlv(body, 0)
@@ -143,7 +145,7 @@ def _parse_request(payload):
     ctag, community, p = _read_tlv(body, p)
     assert ctag == 0x04
     pdu_tag, pdu, p = _read_tlv(body, p)
-    assert pdu_tag in (0xA0, 0xA1)
+    assert pdu_tag in (0xA0, 0xA1, 0xA5)
     assert p == len(body), "trailing bytes in request"
     q = 0
     t, rraw, q = _read_tlv(pdu, q)
@@ -166,13 +168,18 @@ def _parse_request(payload):
         assert t == 0x05 and nraw == b"", "varbind value must be NULL"
         assert s == len(one), "trailing bytes in varbind"
         varbinds.append(_oid_from_content(oraw))
+    field2 = int.from_bytes(sraw, "big", signed=True)
+    field3 = int.from_bytes(iraw, "big", signed=True)
+    is_bulk = pdu_tag == 0xA5
     return {
         "version": int.from_bytes(vraw, "big", signed=True),
         "community": community,
         "pdu": pdu_tag,
         "request_id": int.from_bytes(rraw, "big", signed=True),
-        "error_status": int.from_bytes(sraw, "big", signed=True),
-        "error_index": int.from_bytes(iraw, "big", signed=True),
+        "error_status": 0 if is_bulk else field2,
+        "error_index": 0 if is_bulk else field3,
+        "non_repeaters": field2 if is_bulk else 0,
+        "max_repetitions": field3 if is_bulk else 0,
         "varbinds": varbinds,
     }
 
@@ -277,16 +284,19 @@ def _response_bytes(varbinds, *, request_id=1, error_status=0, error_index=0,
 
 
 class FakeAgent:
-    """In-memory SNMP agent answering GET/GETNEXT from a flat MIB dict."""
+    """In-memory SNMP agent answering GET/GETNEXT/GETBULK from a flat MIB dict."""
 
     def __init__(self, scalars=None, columns=None, *, version=1, community="public",
-                 fail_oids=(), fail_all=False, error_status=0, error_index=0):
+                 fail_oids=(), fail_all=False, error_status=0, error_index=0,
+                 getbulk_error_status=None):
         self.version = version
         self.community = community
         self.fail_oids = {_canon(o) for o in fail_oids}
         self.fail_all = fail_all
         self.error_status = error_status
         self.error_index = error_index
+        # Simulate a v2c agent that does not implement GETBULK (SNMP error-status).
+        self.getbulk_error_status = getbulk_error_status
         self.requests = []
         self.entries = {}
         for oid, val in (scalars or {}).items():
@@ -298,6 +308,13 @@ class FakeAgent:
         self.sorted_oids = sorted(
             self.entries, key=lambda o: tuple(int(x) for x in o.split("."))
         )
+
+    def _successor(self, oid):
+        key = tuple(int(x) for x in oid.split("."))
+        for cand in self.sorted_oids:
+            if tuple(int(x) for x in cand.split(".")) > key:
+                return cand
+        return None
 
     def __call__(self, payload):
         req = _parse_request(payload)
@@ -322,14 +339,9 @@ class FakeAgent:
                                            version=0, community=self.community)
                 else:
                     out.append((oid, vnosuch()))
-        else:
+        elif req["pdu"] == 0xA1:
             for oid in req["varbinds"]:
-                key = tuple(int(x) for x in oid.split("."))
-                nxt = None
-                for cand in self.sorted_oids:
-                    if tuple(int(x) for x in cand.split(".")) > key:
-                        nxt = cand
-                        break
+                nxt = self._successor(oid)
                 if nxt is None:
                     if self.version == 0:
                         return _response_bytes([], request_id=req["request_id"],
@@ -338,6 +350,35 @@ class FakeAgent:
                     out.append((oid, vend()))
                 else:
                     out.append((nxt, self.entries[nxt]))
+        elif req["pdu"] == 0xA5:
+            if self.version == 0:
+                return _response_bytes([], request_id=req["request_id"],
+                                       error_status=5, error_index=0,
+                                       version=0, community=self.community)
+            if self.getbulk_error_status is not None:
+                return _response_bytes([], request_id=req["request_id"],
+                                       error_status=self.getbulk_error_status,
+                                       error_index=1, version=self.version,
+                                       community=self.community)
+            oids = list(req["varbinds"])
+            non_repeaters = min(max(req["non_repeaters"], 0), len(oids))
+            for oid in oids[:non_repeaters]:
+                nxt = self._successor(oid)
+                if nxt is None:
+                    out.append((oid, vend()))
+                else:
+                    out.append((nxt, self.entries[nxt]))
+            pointers = oids[non_repeaters:]
+            for _round in range(max(req["max_repetitions"], 0)):
+                if not pointers:
+                    break
+                for i, oid in enumerate(pointers):
+                    nxt = self._successor(oid)
+                    if nxt is None:
+                        out.append((oid, vend()))
+                    else:
+                        out.append((nxt, self.entries[nxt]))
+                        pointers[i] = nxt
         return _response_bytes(out, request_id=req["request_id"],
                                version=self.version, community=self.community)
 
@@ -930,11 +971,15 @@ class SnmpWalkTests(unittest.TestCase):
             (f"{OID_IF_NAME}.2", "GigabitEthernet0/0/2"),
             (f"{OID_IF_NAME}.3", "GigabitEthernet0/0/3"),
         ])
-        self.assertEqual(len(agent.requests), 4)
-        self.assertTrue(all(r["pdu"] == 0xA1 for r in agent.requests))
-        self.assertEqual([r["varbinds"][0] for r in agent.requests],
-                         [OID_IF_NAME, f"{OID_IF_NAME}.1", f"{OID_IF_NAME}.2",
-                          f"{OID_IF_NAME}.3"])
+        # v2c default: a single GETBULK request returns the whole batch and the
+        # walker stops at the first out-of-subtree varbind (ifAlias.1 here).
+        self.assertEqual(len(agent.requests), 1)
+        req = agent.requests[0]
+        self.assertEqual(req["pdu"], 0xA5)
+        self.assertEqual(req["version"], 1)
+        self.assertEqual(req["non_repeaters"], 0)
+        self.assertEqual(req["max_repetitions"], snmp.DEFAULT_GETBULK_MAX_REPETITIONS)
+        self.assertEqual(req["varbinds"], [OID_IF_NAME])
 
     def test_walk_column_stops_when_oid_leaves_subtree(self):
         agent = _make_agent()
@@ -944,15 +989,34 @@ class SnmpWalkTests(unittest.TestCase):
             (f"{OID_IF_DESCR}.2", "GE0/0/2"),
             (f"{OID_IF_DESCR}.3", "GE0/0/3"),
         ])
-        # 4th GETNEXT returned an ifType entry (outside ifDescr subtree) -> stop
-        self.assertEqual(len(agent.requests), 4)
-        self.assertTrue(all(r["pdu"] == 0xA1 for r in agent.requests))
+        # The GETBULK batch contains an ifType entry (outside ifDescr subtree)
+        # after the three rows -> stop there, without a second request.
+        self.assertEqual(len(agent.requests), 1)
+        self.assertEqual(agent.requests[0]["pdu"], 0xA5)
+        # Explicit GETNEXT mode (bulk_size=0) keeps the legacy one-by-one walk.
+        agent_next = _make_agent()
+        rows_next = snmp_walk_column(self.HOST, self.COMM, OID_IF_DESCR,
+                                     bulk_size=0, send_fn=agent_next)
+        self.assertEqual(rows_next, rows)
+        self.assertEqual(len(agent_next.requests), 4)
+        self.assertTrue(all(r["pdu"] == 0xA1 for r in agent_next.requests))
+        self.assertEqual([r["varbinds"][0] for r in agent_next.requests],
+                         [OID_IF_DESCR, f"{OID_IF_DESCR}.1", f"{OID_IF_DESCR}.2",
+                          f"{OID_IF_DESCR}.3"])
 
     def test_walk_column_stops_on_end_of_mib_view(self):
         agent = FakeAgent(_std_scalars(), {OID_IF_NAME: {1: vstr("a"), 2: vstr("b")}})
         rows = snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME, send_fn=agent)
         self.assertEqual(rows, [(f"{OID_IF_NAME}.1", "a"), (f"{OID_IF_NAME}.2", "b")])
-        self.assertEqual(len(agent.requests), 3)
+        self.assertEqual(len(agent.requests), 1)
+        self.assertEqual(agent.requests[0]["pdu"], 0xA5)
+        # GETNEXT mode: third request returns endOfMibView.
+        agent_next = FakeAgent(_std_scalars(), {OID_IF_NAME: {1: vstr("a"), 2: vstr("b")}})
+        rows_next = snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME,
+                                     bulk_size=0, send_fn=agent_next)
+        self.assertEqual(rows_next, rows)
+        self.assertEqual(len(agent_next.requests), 3)
+        self.assertTrue(all(r["pdu"] == 0xA1 for r in agent_next.requests))
 
     def test_walk_column_stops_on_terminal_varbind_values(self):
         base = "1.3.6.1.2.1.2.2.1.8"
@@ -1021,7 +1085,10 @@ class SnmpWalkTests(unittest.TestCase):
                                 send_fn=agent)
         self.assertEqual([r[0] for r in rows],
                          [f"{OID_IF_NAME}.{i}" for i in (1, 2, 3)])
-        self.assertEqual(len(agent.requests), 3)
+        # max-repetitions is capped by the rows still allowed (3), so one request.
+        self.assertEqual(len(agent.requests), 1)
+        self.assertEqual(agent.requests[0]["pdu"], 0xA5)
+        self.assertEqual(agent.requests[0]["max_repetitions"], 3)
 
     def test_walk_column_max_rows_zero_does_not_call_transport(self):
         def boom(payload):
@@ -1082,7 +1149,22 @@ class SnmpWalkTests(unittest.TestCase):
         rows = snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME, retries=1,
                                 send_fn=flaky)
         self.assertEqual(len(rows), 3)
-        self.assertEqual(calls["n"], 5)  # 4 logical requests, first retried once
+        self.assertEqual(calls["n"], 2)  # 1 logical GETBULK request, retried once
+        self.assertTrue(all(r["pdu"] == 0xA5 for r in agent.requests))
+        # Same retry semantics on the GETNEXT path (4 logical requests + 1 retry).
+        agent_next = _make_agent()
+        next_calls = {"n": 0}
+
+        def flaky_next(payload):
+            next_calls["n"] += 1
+            if next_calls["n"] == 1:
+                raise socket.timeout("simulated timeout")
+            return agent_next(payload)
+
+        rows_next = snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME, retries=1,
+                                     bulk_size=0, send_fn=flaky_next)
+        self.assertEqual(rows_next, rows)
+        self.assertEqual(next_calls["n"], 5)
 
     def test_walk_column_invalid_arguments_raise(self):
         agent = _make_agent()
@@ -1096,9 +1178,475 @@ class SnmpWalkTests(unittest.TestCase):
                              send_fn=agent)
         with self.assertRaises(SnmpError):
             snmp_walk_column("", self.COMM, OID_IF_NAME, send_fn=agent)
+        # GETBULK tuning is validated eagerly (even when max_rows == 0).
+        for bad_bulk in (-1, "many", True):
+            with self.subTest(bad_bulk=bad_bulk):
+                with self.assertRaises(SnmpError):
+                    snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME,
+                                     max_rows=0, bulk_size=bad_bulk, send_fn=agent)
 
 
 # ===========================================================================
+# GETBULK request encoding / SNMPv3 refusal / IPv6 transport
+# ===========================================================================
+class GetBulkRequestTests(unittest.TestCase):
+    def test_build_request_getbulk_structure(self):
+        payload = snmp.build_request("2c", "public", snmp.PDU_GETBULK, [OID_IF_NAME],
+                                     request_id=4242, non_repeaters=0,
+                                     max_repetitions=16)
+        req = _parse_request(payload)
+        self.assertEqual(req["pdu"], 0xA5)
+        self.assertEqual(req["version"], 1)
+        self.assertEqual(req["community"], b"public")
+        self.assertEqual(req["request_id"], 4242)
+        self.assertEqual(req["non_repeaters"], 0)
+        self.assertEqual(req["max_repetitions"], 16)
+        self.assertEqual(req["varbinds"], [OID_IF_NAME])
+
+    def test_build_request_getbulk_matches_independent_encoding(self):
+        expected = _tlv(
+            0x30,
+            _int_tlv(1) + _tlv(0x04, b"public")
+            + _tlv(0xA5,
+                   _int_tlv(7) + _int_tlv(2) + _int_tlv(5)
+                   + _tlv(0x30, _tlv(0x30, _oid_tlv(OID_IF_NAME) + _tlv(0x05, b"")))))
+        payload = snmp.build_request("2c", "public", snmp.PDU_GETBULK, [OID_IF_NAME],
+                                     request_id=7, non_repeaters=2,
+                                     max_repetitions=5)
+        self.assertEqual(payload, expected)
+
+    def test_build_request_getbulk_only_for_v2c(self):
+        for version in ("1", "v1", 0):
+            with self.subTest(version=version):
+                with self.assertRaises(SnmpError) as ctx:
+                    snmp.build_request(version, "public", snmp.PDU_GETBULK,
+                                       [OID_SYS_DESCR], request_id=1)
+                msg = str(ctx.exception)
+                self.assertIn("GETBULK", msg)
+                self.assertIn("v2c", msg.lower())
+
+    def test_build_request_getbulk_rejects_bad_bulk_fields(self):
+        for field, bad in (("non_repeaters", -1), ("non_repeaters", "1"),
+                           ("non_repeaters", None), ("non_repeaters", True),
+                           ("max_repetitions", -1), ("max_repetitions", "10"),
+                           ("max_repetitions", None), ("max_repetitions", False)):
+            kwargs = {"non_repeaters": 0, "max_repetitions": 10}
+            kwargs[field] = bad
+            with self.subTest(field=field, bad=bad):
+                with self.assertRaises(SnmpError):
+                    snmp.build_request("2c", "public", snmp.PDU_GETBULK,
+                                       [OID_SYS_DESCR], request_id=1, **kwargs)
+
+    def test_get_getnext_fields_stay_zero_even_with_bulk_kwargs(self):
+        for pdu in (snmp.PDU_GET, snmp.PDU_GETNEXT):
+            req = _parse_request(snmp.build_request(
+                "2c", "public", pdu, [OID_IF_NAME], request_id=5,
+                non_repeaters=3, max_repetitions=9))
+            with self.subTest(pdu=hex(pdu)):
+                self.assertEqual(req["error_status"], 0)
+                self.assertEqual(req["error_index"], 0)
+                self.assertEqual(req["non_repeaters"], 0)
+                self.assertEqual(req["max_repetitions"], 0)
+
+    def test_getbulk_default_max_repetitions_is_ten(self):
+        req = _parse_request(snmp.build_request(
+            "2c", "public", snmp.PDU_GETBULK, [OID_IF_NAME], request_id=5))
+        self.assertEqual(req["non_repeaters"], 0)
+        self.assertEqual(req["max_repetitions"], 10)
+
+
+class SnmpV3Tests(unittest.TestCase):
+    def test_version_3_raises_clear_usm_not_supported_error(self):
+        def boom(payload):
+            raise AssertionError("transport must not be called for SNMPv3")
+
+        for version in ("3", "v3", "V3", "snmpv3", 3):
+            with self.subTest(version=version):
+                with self.assertRaises(SnmpError) as ctx:
+                    snmp_get("192.0.2.1", "public", [OID_SYS_DESCR],
+                             version=version, send_fn=boom)
+                msg = str(ctx.exception)
+                self.assertIn("SNMPv3", msg)
+                self.assertIn("USM", msg)
+                self.assertIn("v1/v2c", msg)
+        builders = (
+            lambda v: snmp.build_request(v, "public", snmp.PDU_GET,
+                                         [OID_SYS_DESCR], request_id=1),
+            lambda v: snmp.snmp_walk_column("192.0.2.1", "public", OID_IF_NAME,
+                                            version=v, send_fn=boom),
+            lambda v: collect_snmp({"host": "192.0.2.1",
+                                    "snmp_community": "public",
+                                    "snmp_version": v, "send_fn": boom}),
+        )
+        for index, builder in enumerate(builders):
+            for version in ("3", "snmpv3", 3):
+                with self.subTest(builder=index, version=version):
+                    with self.assertRaises(SnmpError) as ctx:
+                        builder(version)
+                    self.assertIn("USM", str(ctx.exception))
+
+    def test_version_3_without_community_still_reports_v3_usm_limitation(self):
+        # The version check runs before the mandatory-community check.
+        with self.assertRaises(SnmpError) as ctx:
+            collect_snmp({"host": "192.0.2.1", "snmp_version": "3"})
+        msg = str(ctx.exception)
+        self.assertIn("SNMPv3", msg)
+        self.assertIn("USM", msg)
+        self.assertNotIn("缺少 SNMP community", msg)
+
+    def test_parse_response_version_3_reports_snmpv3(self):
+        data = _response_bytes([(OID_SYS_DESCR, vstr("x"))], version=3)
+        with self.assertRaises(SnmpError) as ctx:
+            snmp.parse_response(data)
+        self.assertIn("SNMPv3", str(ctx.exception))
+        self.assertIn("USM", str(ctx.exception))
+
+
+class _RecordingSocket:
+    def __init__(self, family, socktype):
+        self.family = family
+        self.socktype = socktype
+        self.timeout = None
+        self.sent = []
+        self.closed = False
+        self.reply = b""
+        self.recv_error = None
+        self.bufsize = None
+
+    def settimeout(self, value):
+        self.timeout = value
+
+    def sendto(self, payload, address):
+        self.sent.append((payload, address))
+        return len(payload)
+
+    def recvfrom(self, bufsize):
+        self.bufsize = bufsize
+        if self.recv_error is not None:
+            raise self.recv_error
+        return self.reply, ("192.0.2.1", 161)
+
+    def close(self):
+        self.closed = True
+
+
+def _fake_socket_factory(created, reply=b""):
+    def factory(family, socktype):
+        sock = _RecordingSocket(family, socktype)
+        sock.reply = reply
+        created.append(sock)
+        return sock
+    return factory
+
+
+class SnmpIpv6TransportTests(unittest.TestCase):
+    def test_make_udp_sender_ipv6_literals_use_af_inet6(self):
+        cases = [
+            ("2001:db8::10", "2001:db8::10"),
+            ("[2001:db8::10]", "2001:db8::10"),
+            ("::1", "::1"),
+            ("fe80::1%12", "fe80::1%12"),
+            ("[fe80::1%eth0]", "fe80::1%eth0"),
+        ]
+        for host, target in cases:
+            created = []
+            with mock.patch("netops.collect.snmp.socket.socket",
+                            side_effect=_fake_socket_factory(created, b"reply")):
+                sender = snmp._make_udp_sender(host, 1161, 1.25)
+                self.assertEqual(sender(b"payload"), b"reply")
+            with self.subTest(host=host):
+                self.assertEqual(len(created), 1)
+                sock = created[0]
+                self.assertEqual(sock.family, socket.AF_INET6)
+                self.assertEqual(sock.socktype, socket.SOCK_DGRAM)
+                self.assertEqual(sock.timeout, 1.25)
+                self.assertEqual(sock.sent, [(b"payload", (target, 1161))])
+                self.assertEqual(sock.bufsize, 65535)
+                self.assertTrue(sock.closed)
+
+    def test_make_udp_sender_ipv4_and_hostname_keep_af_inet(self):
+        for host in ("192.0.2.10", "sw.example.invalid"):
+            created = []
+            with mock.patch("netops.collect.snmp.socket.socket",
+                            side_effect=_fake_socket_factory(created, b"ok")):
+                self.assertEqual(
+                    snmp._make_udp_sender(host, 161, 0.5)(b"x"), b"ok")
+            with self.subTest(host=host):
+                self.assertEqual(created[0].family, socket.AF_INET)
+                self.assertEqual(created[0].sent, [(b"x", (host, 161))])
+                self.assertTrue(created[0].closed)
+
+    def test_socket_is_closed_when_receive_times_out(self):
+        created = []
+        base_factory = _fake_socket_factory(created)
+
+        def factory(family, socktype):
+            sock = base_factory(family, socktype)
+            sock.recv_error = socket.timeout("timed out")
+            return sock
+
+        with mock.patch("netops.collect.snmp.socket.socket", side_effect=factory):
+            sender = snmp._make_udp_sender("::1", 161, 0.2)
+            with self.assertRaises(socket.timeout):
+                sender(b"x")
+        self.assertEqual(created[0].family, socket.AF_INET6)
+        self.assertTrue(created[0].closed)
+
+    def test_snmp_get_over_ipv6_uses_af_inet6_socket_end_to_end(self):
+        reply = _response_bytes([(OID_SYS_DESCR, vstr("v6-switch"))])
+        created = []
+        with mock.patch("netops.collect.snmp.socket.socket",
+                        side_effect=_fake_socket_factory(created, reply)):
+            out = snmp_get("2001:db8::10", "public", [OID_SYS_DESCR],
+                           port=1161, timeout=0.75, retries=0)
+        self.assertEqual(out, {OID_SYS_DESCR: "v6-switch"})
+        sock = created[0]
+        self.assertEqual(sock.family, socket.AF_INET6)
+        self.assertEqual(sock.timeout, 0.75)
+        self.assertEqual(sock.sent[0][1], ("2001:db8::10", 1161))
+        req = _parse_request(sock.sent[0][0])
+        self.assertEqual(req["pdu"], 0xA0)
+        self.assertEqual(req["version"], 1)
+        self.assertEqual(req["community"], b"public")
+        self.assertEqual(req["varbinds"], [OID_SYS_DESCR])
+        self.assertTrue(sock.closed)
+
+    def test_ipv6_loopback_snmp_get_when_supported(self):
+        if not socket.has_ipv6:
+            self.skipTest("Python was built without IPv6 support")
+        try:
+            server = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        except OSError as exc:
+            self.skipTest(f"IPv6 unavailable: {exc}")
+        try:
+            try:
+                server.bind(("::1", 0))
+            except OSError as exc:
+                self.skipTest(f"IPv6 loopback unavailable: {exc}")
+            server.settimeout(2.0)
+            port = server.getsockname()[1]
+            reply = _response_bytes([(OID_SYS_DESCR, vstr("loopback-v6"))])
+            state = {}
+
+            def serve():
+                try:
+                    data, addr = server.recvfrom(65535)
+                    state["payload"] = data
+                    server.sendto(reply, addr)
+                except Exception as exc:
+                    state["error"] = exc
+
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            try:
+                out = snmp_get("::1", "public", [OID_SYS_DESCR], port=port,
+                               timeout=2.0, retries=0)
+            finally:
+                thread.join(3.0)
+            if "error" in state:
+                self.fail(f"IPv6 responder failed: {state['error']!r}")
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(out, {OID_SYS_DESCR: "loopback-v6"})
+            req = _parse_request(state["payload"])
+            self.assertEqual(req["pdu"], 0xA0)
+            self.assertEqual(req["community"], b"public")
+        finally:
+            server.close()
+# ===========================================================================
+
+
+class GetBulkWalkTests(unittest.TestCase):
+    HOST = "192.0.2.1"
+    COMM = "public"
+
+    def test_v2c_getbulk_batches_and_matches_getnext_and_v1(self):
+        columns = {OID_IF_NAME: {i: vstr(f"port{i}") for i in range(1, 6)}}
+        agent = FakeAgent(_std_scalars(), columns)
+        bulk_rows = snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME,
+                                     bulk_size=2, send_fn=agent)
+        expected = [(f"{OID_IF_NAME}.{i}", f"port{i}") for i in range(1, 6)]
+        self.assertEqual(bulk_rows, expected)
+        self.assertEqual([r["pdu"] for r in agent.requests], [0xA5, 0xA5, 0xA5])
+        self.assertEqual([r["non_repeaters"] for r in agent.requests], [0, 0, 0])
+        self.assertEqual([r["max_repetitions"] for r in agent.requests], [2, 2, 2])
+        self.assertEqual([r["varbinds"][0] for r in agent.requests],
+                         [OID_IF_NAME, f"{OID_IF_NAME}.2", f"{OID_IF_NAME}.4"])
+        self.assertEqual([r["version"] for r in agent.requests], [1, 1, 1])
+
+        next_agent = FakeAgent(_std_scalars(), columns)
+        next_rows = snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME,
+                                     bulk_size=0, send_fn=next_agent)
+        self.assertEqual(next_rows, bulk_rows)
+        self.assertTrue(all(r["pdu"] == 0xA1 for r in next_agent.requests))
+
+        v1_agent = FakeAgent(_std_scalars(), columns, version=0)
+        v1_rows = snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME, version="1",
+                                   bulk_size=2, send_fn=v1_agent)
+        self.assertEqual(v1_rows, bulk_rows)
+        self.assertTrue(all(r["pdu"] == 0xA1 for r in v1_agent.requests))
+        self.assertTrue(all(r["version"] == 0 for r in v1_agent.requests))
+
+    def test_bulk_size_one_still_uses_getbulk(self):
+        agent = _make_agent()
+        rows = snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME, bulk_size=1,
+                                send_fn=agent)
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(agent.requests)
+        self.assertTrue(all(r["pdu"] == 0xA5 for r in agent.requests))
+        self.assertTrue(all(r["max_repetitions"] == 1 for r in agent.requests))
+
+    def test_getbulk_max_rows_not_multiple_of_bulk_size(self):
+        columns = {OID_IF_NAME: {i: vstr(f"port{i}") for i in range(1, 8)}}
+        agent = FakeAgent(_std_scalars(), columns)
+        rows = snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME,
+                                max_rows=5, bulk_size=2, send_fn=agent)
+        self.assertEqual([r[0] for r in rows],
+                         [f"{OID_IF_NAME}.{i}" for i in range(1, 6)])
+        self.assertEqual([r["max_repetitions"] for r in agent.requests], [2, 2, 1])
+        self.assertEqual([r["varbinds"][0] for r in agent.requests],
+                         [OID_IF_NAME, f"{OID_IF_NAME}.2", f"{OID_IF_NAME}.4"])
+
+    def test_getbulk_truncates_oversized_agent_response_to_max_rows(self):
+        base = OID_IF_NAME
+        varbinds = [(f"{base}.{i}", vstr(f"p{i}")) for i in range(1, 6)]
+        calls = []
+
+        def sender(payload):
+            calls.append(_parse_request(payload))
+            return _response_bytes(varbinds)
+
+        rows = snmp_walk_column(self.HOST, self.COMM, base, max_rows=3,
+                                send_fn=sender)
+        self.assertEqual(rows, [(f"{base}.{i}", f"p{i}") for i in (1, 2, 3)])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["max_repetitions"], 3)
+
+    def test_getbulk_ordering_and_subtree_guards_within_one_response(self):
+        base = "1.3.6.1.2.1.2.2.1.9"
+        sibling = "1.3.6.1.2.1.2.2.1.10.1"
+        cases = [
+            ("decreasing", [(base + ".2", vint(2)), (base + ".1", vint(1)),
+                            (base + ".3", vint(3))], [(base + ".2", 2)]),
+            ("duplicate", [(base + ".1", vint(1)), (base + ".1", vint(1)),
+                           (base + ".2", vint(2))], [(base + ".1", 1)]),
+            ("leaves-subtree", [(base + ".1", vint(1)), (sibling, vint(9)),
+                                (base + ".2", vint(2))], [(base + ".1", 1)]),
+        ]
+        for label, varbinds, expected in cases:
+            calls = []
+
+            def sender(payload, varbinds=varbinds, calls=calls):
+                calls.append(_parse_request(payload))
+                return _response_bytes(varbinds)
+
+            with self.subTest(label=label):
+                rows = snmp_walk_column(self.HOST, self.COMM, base, send_fn=sender)
+                self.assertEqual(rows, expected)
+                self.assertEqual(len(calls), 1)
+
+    def test_getbulk_end_of_mib_view_in_batch_stops_cleanly(self):
+        base = OID_IF_NAME
+        varbinds = [(base + ".1", vstr("a")), (base + ".2", vstr("b")),
+                    (base + ".2", vend()), (base + ".2", vend())]
+        calls = []
+
+        def sender(payload):
+            calls.append(_parse_request(payload))
+            return _response_bytes(varbinds)
+
+        rows = snmp_walk_column(self.HOST, self.COMM, base, send_fn=sender)
+        self.assertEqual(rows, [(base + ".1", "a"), (base + ".2", "b")])
+        self.assertEqual(len(calls), 1)
+        # An empty varbind list also ends the walk without another request.
+        empty_calls = []
+
+        def empty_sender(payload):
+            empty_calls.append(_parse_request(payload))
+            return _response_bytes([])
+
+        self.assertEqual(snmp_walk_column(self.HOST, self.COMM, base,
+                                          send_fn=empty_sender), [])
+        self.assertEqual(len(empty_calls), 1)
+
+    def test_getbulk_rejected_by_agent_falls_back_to_getnext(self):
+        for status in (2, 5, 16):
+            agent = FakeAgent(_std_scalars(), _base_columns(),
+                              getbulk_error_status=status)
+            with self.subTest(status=status):
+                rows = snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME,
+                                        send_fn=agent)
+                self.assertEqual([r[0] for r in rows],
+                                 [f"{OID_IF_NAME}.{i}" for i in (1, 2, 3)])
+                self.assertEqual(agent.requests[0]["pdu"], 0xA5)
+                self.assertTrue(all(r["pdu"] == 0xA1
+                                    for r in agent.requests[1:]))
+                self.assertEqual(len(agent.requests), 5)  # 1 bulk + 4 getnext
+
+    def test_getbulk_error_after_rows_raises_not_fallback(self):
+        base = OID_IF_NAME
+        calls = []
+
+        def sender(payload):
+            req = _parse_request(payload)
+            calls.append(req)
+            if len(calls) == 1:
+                return _response_bytes([(base + ".1", vstr("a")),
+                                        (base + ".2", vstr("b"))])
+            return _response_bytes([], error_status=5, error_index=0)
+
+        with self.assertRaises(SnmpError) as ctx:
+            snmp_walk_column(self.HOST, self.COMM, base, bulk_size=2,
+                             send_fn=sender)
+        self.assertEqual(ctx.exception.status, 5)
+        self.assertEqual([r["pdu"] for r in calls], [0xA5, 0xA5])
+
+    def test_getbulk_malformed_response_raises_without_getnext_fallback(self):
+        calls = []
+
+        def sender(payload):
+            calls.append(payload)
+            return b"\x30\x00"
+
+        with self.assertRaises(SnmpError):
+            snmp_walk_column(self.HOST, self.COMM, OID_IF_NAME, retries=0,
+                             send_fn=sender)
+        self.assertEqual(len(calls), 1)
+
+    def test_collect_bulk_size_config_and_getnext_parity(self):
+        agent_bulk = _make_agent()
+        ev_bulk = _collect(agent_bulk, snmp_bulk_size=2)
+        walk_reqs = [r for r in agent_bulk.requests if r["pdu"] != 0xA0]
+        self.assertTrue(walk_reqs)
+        self.assertTrue(all(r["pdu"] == 0xA5 for r in walk_reqs))
+        self.assertTrue(all(1 <= r["max_repetitions"] <= 2 for r in walk_reqs))
+        self.assertEqual(ev_bulk["errors"], [])
+        agent_next = _make_agent()
+        ev_next = _collect(agent_next, snmp_bulk_size=0)
+        self.assertTrue(any(r["pdu"] == 0xA1 for r in agent_next.requests))
+        self.assertFalse(any(r["pdu"] == 0xA5 for r in agent_next.requests))
+        self.assertEqual(ev_bulk["interfaces"], ev_next["interfaces"])
+        self.assertEqual(ev_bulk["interface_brief"], ev_next["interface_brief"])
+        self.assertEqual(ev_bulk["snmp"], ev_next["snmp"])
+        self.assertEqual(ev_bulk["errors"], ev_next["errors"])
+
+    def test_collect_bulk_size_from_cfg_section_and_invalid_values(self):
+        agent = _make_agent()
+        ev = collect_snmp({"host": "192.0.2.10", "snmp_community": "public",
+                           "send_fn": agent},
+                          {"snmp": {"snmp_bulk_size": 3}})
+        self.assertEqual(ev["errors"], [])
+        walk_reqs = [r for r in agent.requests if r["pdu"] != 0xA0]
+        self.assertTrue(walk_reqs)
+        self.assertTrue(all(r["max_repetitions"] <= 3 for r in walk_reqs))
+        for bad in (-1, "many", True):
+            with self.subTest(bad=bad):
+                agent_bad = _make_agent()
+                with self.assertRaises(SnmpError):
+                    _collect(agent_bad, snmp_bulk_size=bad)
+                self.assertEqual(agent_bad.requests, [])
+
+
+
 # collect_snmp evidence tests
 # ===========================================================================
 class CollectSnmpTests(unittest.TestCase):
@@ -1208,7 +1756,8 @@ class CollectSnmpTests(unittest.TestCase):
         ]
         for raw, expected_vendor, expected_label in cases:
             agent = _make_agent()
-            conf = {"name": "SW", "host": "192.0.2.10", "send_fn": agent}
+            conf = {"name": "SW", "host": "192.0.2.10",
+                    "snmp_community": "public", "send_fn": agent}
             if raw is not None:
                 conf["vendor"] = raw
             with self.subTest(raw=raw):
@@ -1398,6 +1947,7 @@ class CollectSnmpTests(unittest.TestCase):
         # empty sysName and no configured name -> host
         agent = _make_agent(scalars=_std_scalars(**{OID_SYS_NAME: vnosuch()}))
         ev = collect_snmp({"host": "198.51.100.7", "vendor": "generic",
+                           "snmp_community": "public",
                            "send_fn": agent})
         self.assertEqual(ev["meta"]["device"], "198.51.100.7")
         # sysName wins over configured name
@@ -1428,6 +1978,7 @@ class CollectSnmpTests(unittest.TestCase):
         agent = FakeAgent(_std_scalars(), _base_columns(), version=0)
         ev = collect_snmp({"name": "SW-V1", "host": "192.0.2.10",
                            "vendor": "huawei_vrp", "snmp_version": "1",
+                           "snmp_community": "public",
                            "send_fn": agent})
         self.assertEqual(ev["errors"], [])
         self.assertEqual(len(ev["interfaces"]), 3)
@@ -1441,7 +1992,8 @@ class CollectSnmpTests(unittest.TestCase):
             del columns[oid]
         agent = FakeAgent(_std_scalars(), columns, version=0)
         ev = collect_snmp({"host": "192.0.2.10", "vendor": "generic",
-                           "snmp_version": "v1", "send_fn": agent})
+                           "snmp_version": "v1", "snmp_community": "public",
+                           "send_fn": agent})
         self.assertEqual(ev["errors"], [])
         self.assertEqual(len(ev["interfaces"]), 3)
         self.assertIsNone(ev["interfaces"]["GigabitEthernet0/0/1"]["description"])
@@ -1458,20 +2010,70 @@ class CollectSnmpTests(unittest.TestCase):
     def test_collect_snmp_settings_from_cfg_fallback(self):
         agent = FakeAgent(_std_scalars(), _base_columns(), version=0)
         ev = collect_snmp({"host": "192.0.2.10", "vendor": "generic"},
-                          {"snmp": {"send_fn": agent, "snmp_version": "1"}})
+                          {"snmp": {"send_fn": agent, "snmp_version": "1",
+                                    "snmp_community": "public"}})
         self.assertEqual(len(ev["interfaces"]), 3)
         self.assertTrue(all(r["version"] == 0 for r in agent.requests))
         failing = _make_agent(fail_all=True)
         with self.assertRaises(SnmpError):
             collect_snmp({"host": "192.0.2.10"},
-                         {"snmp": {"send_fn": failing, "snmp_retries": 0}})
+                         {"snmp": {"send_fn": failing, "snmp_retries": 0,
+                                   "snmp_community": "public"}})
         self.assertEqual(len(failing.requests), 1)
 
-    def test_collect_community_key_aliases_and_default(self):
+    def test_collect_requires_explicit_community(self):
+        def boom(payload):
+            raise AssertionError("transport must not be called without community")
+
+        agent = _make_agent()
+        missing_cases = [
+            {},
+            {"name": "SW"},
+            {"snmp_community": None},
+            {"snmp_community": ""},
+            {"snmp_community": "   "},
+            {"community": None},
+            {"community": ""},
+            {"snmp_community": None, "community": "  "},
+        ]
+        for extra in missing_cases:
+            conf = {"host": "192.0.2.10", "send_fn": boom}
+            conf.update(extra)
+            with self.subTest(extra=extra):
+                with self.assertRaises(SnmpError) as ctx:
+                    collect_snmp(conf)
+                msg = str(ctx.exception)
+                self.assertIn("community", msg)
+                self.assertIn("snmp_community", msg)
+                if "不能为空" in msg:
+                    self.assertIn("请显式设置", msg)
+                else:
+                    self.assertIn("public", msg)  # explains the removed implicit default
+        # No request may be sent when the community is missing (even with a real agent).
+        with self.assertRaises(SnmpError):
+            collect_snmp({"host": "192.0.2.10", "send_fn": agent})
+        self.assertEqual(agent.requests, [])
+        # A cfg section without a community is not enough either.
+        with self.assertRaises(SnmpError):
+            collect_snmp({"host": "192.0.2.10", "send_fn": agent},
+                          {"snmp": {"snmp_port": 1161}, "device": {"snmp_timeout": 1}})
+        self.assertEqual(agent.requests, [])
+        # Invalid community types fail clearly without leaking the value.
+        for bad in [123, 1.5, True, ["x"]]:
+            with self.subTest(bad=bad):
+                with self.assertRaises(SnmpError) as ctx:
+                    collect_snmp({"host": "192.0.2.10", "snmp_community": bad,
+                                  "send_fn": agent})
+                self.assertIn("community", str(ctx.exception))
+                self.assertNotIn(repr(bad), str(ctx.exception))
+        self.assertEqual(agent.requests, [])
+
+    def test_collect_community_key_aliases_and_cfg_fallback(self):
         cases = [
-            ({}, b"public"),
             ({"community": "alt-comm"}, b"alt-comm"),
+            ({"snmp_community": "prim"}, b"prim"),
             ({"snmp_community": "prim", "community": "alt"}, b"prim"),
+            ({"snmp_community": b"raw\x00bytes"}, b"raw\x00bytes"),
         ]
         for extra, expected in cases:
             agent = _make_agent()
@@ -1481,6 +2083,22 @@ class CollectSnmpTests(unittest.TestCase):
             with self.subTest(extra=extra):
                 collect_snmp(conf)
                 self.assertEqual(agent.requests[0]["community"], expected)
+        # cfg sections are a fallback, and device_conf still wins over them.
+        agent = _make_agent()
+        ev = collect_snmp({"host": "192.0.2.10", "vendor": "generic", "send_fn": agent},
+                          {"snmp": {"snmp_community": "from-cfg"}})
+        self.assertNotIn("from-cfg", json.dumps(ev, ensure_ascii=False))
+        self.assertTrue(all(r["community"] == b"from-cfg" for r in agent.requests))
+        agent = _make_agent()
+        collect_snmp({"host": "192.0.2.10", "snmp_community": "from-device",
+                      "send_fn": agent},
+                     {"snmp": {"snmp_community": "from-cfg"}})
+        self.assertTrue(all(r["community"] == b"from-device" for r in agent.requests))
+        # cfg['device'] is also searched when cfg['snmp'] has no community.
+        agent = _make_agent()
+        collect_snmp({"host": "192.0.2.10", "send_fn": agent},
+                     {"device": {"community": "device-section"}})
+        self.assertTrue(all(r["community"] == b"device-section" for r in agent.requests))
 
     def test_collect_evidence_works_with_analysis_helpers(self):
         columns = _base_columns()

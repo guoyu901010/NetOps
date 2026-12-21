@@ -11,16 +11,29 @@ Two engines produce the same evidence shape:
   zero window), TCP connect RTT, TLS heuristics, ICMP, ARP and every expert
   anchor (frame + timestamp).
 
-``analyze_pcap(path, target=None, max_packets=None, engine='auto')``:
+``analyze_pcap(path, target=None, max_packets=None, engine='auto',
+dns_slow_ms=None, tcp_slow_ms=None, raw_auto_min_bytes=None)``:
 
 * ``engine='auto'`` (default) -- use the raw fast path for large captures
-  (``size >= RAW_AUTO_MIN_BYTES``, 512 KiB) whose link type is Ethernet (classic
-  pcap linktype 1, or pcapng where every IDB is linktype 1); use scapy for
-  everything else.  If scapy is not installed the raw path always runs.
+  (``size >= raw_auto_min_bytes``, default ``RAW_AUTO_MIN_BYTES`` = 512 KiB;
+  override with the ``raw_auto_min_bytes`` kwarg or the
+  ``NETOPS_RAW_AUTO_MIN_BYTES`` environment variable, kwarg wins) whose link
+  type is Ethernet (classic pcap linktype 1, or pcapng where every IDB is
+  linktype 1); use scapy for everything else.  If scapy is not installed the
+  raw path always runs.
 * ``engine='scapy'`` -- force the historical scapy path (falls back to raw only
   when scapy cannot be imported).
 * ``engine='raw'`` (``'fallback'`` is accepted as an alias) -- force the raw
   path.
+
+``dns_slow_ms`` / ``tcp_slow_ms`` override the slow-DNS / slow-TCP-connect
+thresholds for this analysis (default ``DNS_SLOW_MS`` = 500 ms and
+``TCP_SLOW_CONNECT_MS`` = 1000 ms); they must be positive finite numbers.
+``raw_auto_min_bytes`` must be a positive whole number.  Invalid option values
+raise ``ValueError`` before any capture is read.  The effective thresholds are
+recorded in ``dns.latency_ms.slow_threshold_ms`` /
+``tcp.connect_rtt_ms.slow_threshold_ms`` and in the ``dns_slow`` /
+``tcp_slow_connect`` expert summaries.
 
 ``meta.engine`` records which engine actually ran: ``'scapy'``, ``'raw'`` for
 auto/explicit raw, or ``'fallback'`` when the private ``_analyze_fallback``
@@ -32,8 +45,9 @@ tests/callers).  All engines stream the capture through
 The analyzer is purely offline and read-only.
 
 Deep metrics: ``dns.latency_ms`` / ``dns.slow_queries`` (query -> response
-latency, slow threshold 500 ms), ``tcp.connect_rtt_ms`` / ``tcp.slow_connects``
-(first SYN -> first SYN-ACK RTT, slow threshold 1000 ms), ``tcp.slow_flows``
+latency, slow threshold 500 ms by default), ``tcp.connect_rtt_ms`` /
+``tcp.slow_connects`` (first SYN -> first SYN-ACK RTT, slow threshold 1000 ms
+by default), ``tcp.slow_flows``
 (top 10 conversations by duration, tie by bytes) and refined TLS handshake
 failure reasons (alert > TCP RST > no ServerHello).  A TLS alert record also
 carries ``level`` / ``description`` / ``description_name``.
@@ -57,6 +71,8 @@ from __future__ import annotations
 import collections
 import datetime as _dt
 import ipaddress
+import math
+import os
 import socket
 import struct
 from pathlib import Path
@@ -70,6 +86,7 @@ TCP_SLOW_CONNECT_MS = 1000
 # raw fast path in ``engine='auto'`` mode: large files are where scapy's
 # per-packet dissection cost dominates (raw is roughly 10-25x faster).
 RAW_AUTO_MIN_BYTES = 512 * 1024
+RAW_AUTO_MIN_BYTES_ENV = "NETOPS_RAW_AUTO_MIN_BYTES"
 _ENGINE_ALIASES = {"auto": "auto", "scapy": "scapy", "raw": "raw", "fallback": "raw"}
 
 
@@ -79,6 +96,66 @@ def _normalize_engine(engine: str | None) -> str:
     if key not in _ENGINE_ALIASES:
         raise ValueError(f"unsupported pcap engine: {engine!r} (expected auto, scapy or raw)")
     return _ENGINE_ALIASES[key]
+
+
+def _positive_number(value: Any, name: str, *, integer: bool = False,
+                     allow_text: bool = False) -> int | float:
+    """Validate an analyzer option as a positive finite number.
+
+    ``integer=True`` additionally requires a whole number and returns ``int``.
+    Only environment-variable values opt into text parsing (``allow_text``);
+    direct keyword arguments must be real numbers (``bool`` is rejected).
+    """
+    num: int | float
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive number, got {value!r}")
+    if isinstance(value, int):
+        num = value
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be a positive finite number, got {value!r}")
+        num = value
+    elif allow_text and isinstance(value, str):
+        text = value.strip()
+        try:
+            num = int(text, 10)
+        except ValueError:
+            try:
+                num = float(text)
+            except ValueError:
+                raise ValueError(f"{name} must be a positive number, got {value!r}") from None
+            if not math.isfinite(num):
+                raise ValueError(f"{name} must be a positive finite number, got {value!r}")
+    else:
+        raise ValueError(f"{name} must be a positive number, got {value!r}")
+    if num <= 0:
+        raise ValueError(f"{name} must be a positive number, got {value!r}")
+    if integer:
+        if isinstance(num, float):
+            if not num.is_integer():
+                raise ValueError(f"{name} must be a positive whole number, got {value!r}")
+            return int(num)
+        return num
+    return num
+
+
+def _slow_thresholds(dns_slow_ms: int | float | None = None,
+                     tcp_slow_ms: int | float | None = None) -> tuple[int | float, int | float]:
+    """Resolve/validate slow-connection thresholds (``None`` -> module defaults)."""
+    dns = DNS_SLOW_MS if dns_slow_ms is None else _positive_number(dns_slow_ms, "dns_slow_ms")
+    tcp = (TCP_SLOW_CONNECT_MS if tcp_slow_ms is None
+           else _positive_number(tcp_slow_ms, "tcp_slow_ms"))
+    return dns, tcp
+
+
+def _resolve_raw_auto_min_bytes(raw_auto_min_bytes: int | float | None = None) -> int:
+    """Resolve the auto-engine size threshold: kwarg > env > module default."""
+    if raw_auto_min_bytes is not None:
+        return int(_positive_number(raw_auto_min_bytes, "raw_auto_min_bytes", integer=True))
+    env_text = os.environ.get(RAW_AUTO_MIN_BYTES_ENV)
+    if env_text is None or not env_text.strip():
+        return int(RAW_AUTO_MIN_BYTES)
+    return int(_positive_number(env_text, RAW_AUTO_MIN_BYTES_ENV, integer=True, allow_text=True))
 
 # Common TLS alert description codes (RFC 5246 / RFC 8446 / extensions).
 TLS_ALERT_NAMES: dict[int, str] = {
@@ -275,12 +352,16 @@ def _slow_dns_item(rec: dict) -> dict:
             "client": rec["client"], "server": rec["server"], "ts": rec["ts"]}
 
 
-def _tcp_connect_metrics(flows: dict) -> tuple[dict[str, Any], list[dict], list[dict]]:
+def _tcp_connect_metrics(flows: dict,
+                         tcp_slow_ms: int | float | None = None
+                         ) -> tuple[dict[str, Any], list[dict], list[dict]]:
     """TCP connect RTT metrics from the earliest SYN / earliest SYN-ACK per flow.
 
     Returns ``(connect_rtt_ms, slow_connects, experts)``. Flows missing either
     side (or with a negative RTT from out-of-order timestamps) are skipped.
     """
+    tcp_ms = (TCP_SLOW_CONNECT_MS if tcp_slow_ms is None
+              else _positive_number(tcp_slow_ms, "tcp_slow_ms"))
     samples: list[float] = []
     slow_all: list[dict] = []
     expert_items: list[dict] = []
@@ -299,7 +380,7 @@ def _tcp_connect_metrics(flows: dict) -> tuple[dict[str, Any], list[dict], list[
         samples.append(rtt_ms)
         client = fl.get("client") or fkey[0]
         server = fl.get("server") or fkey[1]
-        if rtt_ms >= TCP_SLOW_CONNECT_MS:
+        if rtt_ms >= tcp_ms:
             slow_all.append({"flow": f"{client} -> {server}", "rtt_ms": rtt_ms,
                              "syn_frame": int(syn_frame_e), "synack_frame": int(sa_frame_e),
                              "ts": round(sa_ts_e, 6), "client": client, "server": server})
@@ -307,14 +388,14 @@ def _tcp_connect_metrics(flows: dict) -> tuple[dict[str, Any], list[dict], list[
     slow_connects = slow_all[:20]
     metrics: dict[str, Any] = _latency_stats(samples)
     metrics["slow_count"] = len(slow_all)
-    metrics["slow_threshold_ms"] = TCP_SLOW_CONNECT_MS
+    metrics["slow_threshold_ms"] = tcp_ms
     if slow_connects:
         first = slow_connects[0]
         expert_items.append({
             "severity": "warning", "code": "tcp_slow_connect",
             "frame": first["synack_frame"], "ts": round(first["ts"], 6),
             "summary": (f"TCP 建连 RTT 偏高：{first['flow']} {first['rtt_ms']:g} ms"
-                        f"（共 {len(slow_all)} 条 ≥{TCP_SLOW_CONNECT_MS}ms）"),
+                        f"（共 {len(slow_all)} 条 ≥{tcp_ms:g}ms）"),
             "flow": first["flow"],
         })
     return metrics, slow_connects, expert_items
@@ -405,7 +486,10 @@ def _parse_dns_message(msg: bytes) -> dict[str, Any] | None:
         return None
 
 
-def _analyze_scapy(path: str, target: str | None, max_packets: int | None) -> dict[str, Any]:
+def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
+                   dns_slow_ms: int | float | None = None,
+                   tcp_slow_ms: int | float | None = None) -> dict[str, Any]:
+    dns_ms, tcp_ms = _slow_thresholds(dns_slow_ms, tcp_slow_ms)
     from scapy.all import (  # type: ignore
         ARP, DNS, DNSQR, DNSRR, ICMP, IP, IPv6, PcapReader, TCP, UDP,
     )
@@ -599,7 +683,7 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None) -> di
                         dns_records.append(rec)
                         if latency_ms is not None:
                             dns_latency_samples.append(latency_ms)
-                            if latency_ms >= DNS_SLOW_MS:
+                            if latency_ms >= dns_ms:
                                 slow_dns_all.append(_slow_dns_item(rec))
                         if rcode in ("SERVFAIL", "NXDOMAIN", "REFUSED") and len(dns_records) <= 200:
                             add_expert("error", "dns_" + rcode.lower(), frames, ts,
@@ -770,9 +854,9 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None) -> di
         first_slow = slow_queries[0]
         add_expert("warning", "dns_slow", first_slow["frame"], first_slow["ts"],
                    f"DNS 响应慢：{first_slow['qname']} {first_slow['latency_ms']:g} ms"
-                   f"（共 {len(slow_dns_all)} 条 ≥{DNS_SLOW_MS}ms）",
+                   f"（共 {len(slow_dns_all)} 条 ≥{dns_ms:g}ms）",
                    f"{first_slow['client']} -> {first_slow['server']}")
-    connect_metrics, slow_connects, rtt_experts = _tcp_connect_metrics(flows)
+    connect_metrics, slow_connects, rtt_experts = _tcp_connect_metrics(flows, tcp_ms)
     for item in rtt_experts:
         add_expert(item["severity"], item["code"], item["frame"], item["ts"],
                    item["summary"], item["flow"])
@@ -846,7 +930,7 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None) -> di
             "timeouts": dns_timeouts,
             "records": dns_records[:200],
             "latency_ms": {**_latency_stats(dns_latency_samples),
-                           "slow_count": len(slow_dns_all), "slow_threshold_ms": DNS_SLOW_MS},
+                           "slow_count": len(slow_dns_all), "slow_threshold_ms": dns_ms},
             "slow_queries": slow_queries,
         },
         "tcp": {
@@ -894,9 +978,11 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None) -> di
 # raising.
 
 def _analyze_raw(path: str, target: str | None, max_packets: int | None,
-                 engine: str = "raw") -> dict[str, Any]:
+                 engine: str = "raw", dns_slow_ms: int | float | None = None,
+                 tcp_slow_ms: int | float | None = None) -> dict[str, Any]:
     from .reader import iter_packets
 
+    dns_ms, tcp_ms = _slow_thresholds(dns_slow_ms, tcp_slow_ms)
     target_ip, target_port = _resolve_target(target)
     protocols: collections.Counter = collections.Counter()
     convs: dict[tuple, dict] = {}
@@ -1220,7 +1306,7 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                             dns_records.append(rec)
                             if latency_ms is not None:
                                 dns_latency_samples.append(latency_ms)
-                                if latency_ms >= DNS_SLOW_MS:
+                                if latency_ms >= dns_ms:
                                     slow_dns_all.append(_slow_dns_item(rec))
                             if rc in ("SERVFAIL", "NXDOMAIN", "REFUSED") and len(dns_records) <= 200:
                                 add_expert("error", "dns_" + rc.lower(), frames, tsf,
@@ -1283,9 +1369,9 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
         first_slow = slow_queries[0]
         add_expert("warning", "dns_slow", first_slow["frame"], first_slow["ts"],
                    f"DNS 响应慢：{first_slow['qname']} {first_slow['latency_ms']:g} ms"
-                   f"（共 {len(slow_dns_all)} 条 ≥{DNS_SLOW_MS}ms）",
+                   f"（共 {len(slow_dns_all)} 条 ≥{dns_ms:g}ms）",
                    f"{first_slow['client']} -> {first_slow['server']}")
-    connect_metrics, slow_connects, rtt_experts = _tcp_connect_metrics(flows)
+    connect_metrics, slow_connects, rtt_experts = _tcp_connect_metrics(flows, tcp_ms)
     for item in rtt_experts:
         add_expert(item["severity"], item["code"], item["frame"], item["ts"],
                    item["summary"], item["flow"])
@@ -1354,7 +1440,7 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                 "rcodes": dict(dns_rcodes), "timeouts": dns_timeouts,
                 "records": dns_records[:200],
                 "latency_ms": {**_latency_stats(dns_latency_samples),
-                               "slow_count": len(slow_dns_all), "slow_threshold_ms": DNS_SLOW_MS},
+                               "slow_count": len(slow_dns_all), "slow_threshold_ms": dns_ms},
                 "slow_queries": slow_queries},
         "tcp": {"syn_no_reply": syn_no_reply, "rst": rst_flows, "retrans": retrans_total,
                 "retrans_rate": retrans_rate, "dup_ack": dup_ack_total,
@@ -1372,9 +1458,12 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
     }
 
 
-def _analyze_fallback(path: str, target: str | None, max_packets: int | None) -> dict[str, Any]:
+def _analyze_fallback(path: str, target: str | None, max_packets: int | None,
+                      dns_slow_ms: int | float | None = None,
+                      tcp_slow_ms: int | float | None = None) -> dict[str, Any]:
     """Backwards-compatible entry point for the raw decoder (``meta.engine='fallback'``)."""
-    return _analyze_raw(path, target, max_packets, engine="fallback")
+    return _analyze_raw(path, target, max_packets, engine="fallback",
+                        dns_slow_ms=dns_slow_ms, tcp_slow_ms=tcp_slow_ms)
 
 
 def _scapy_available() -> bool:
@@ -1385,14 +1474,17 @@ def _scapy_available() -> bool:
         return False
 
 
-def _select_engine(path: str, requested: str, size: int) -> str:
+def _select_engine(path: str, requested: str, size: int,
+                   raw_auto_min_bytes: int | float | None = None) -> str:
     """Resolve the requested engine to ``'scapy'`` or ``'raw'`` for this capture."""
+    if raw_auto_min_bytes is not None:
+        raw_auto_min_bytes = _resolve_raw_auto_min_bytes(raw_auto_min_bytes)
     if requested == "raw":
         return "raw"
     if requested == "scapy":
         return "scapy" if _scapy_available() else "raw"
     # auto: fast raw path for large Ethernet captures only.
-    if size >= RAW_AUTO_MIN_BYTES:
+    if size >= _resolve_raw_auto_min_bytes(raw_auto_min_bytes):
         try:
             from .reader import probe_capture
             info = probe_capture(path)
@@ -1406,22 +1498,38 @@ def _select_engine(path: str, requested: str, size: int) -> str:
 
 
 def analyze_pcap(path: str | Path, target: str | None = None, max_packets: int | None = None,
-                 engine: str = "auto") -> dict[str, Any]:
+                 engine: str = "auto", dns_slow_ms: int | float | None = None,
+                 tcp_slow_ms: int | float | None = None,
+                 raw_auto_min_bytes: int | float | None = None) -> dict[str, Any]:
     """Analyze a pcap/pcapng capture into ``netops.pcap-evidence.v1``.
 
     ``engine`` is ``'auto'`` (default: raw for large Ethernet captures, scapy
     otherwise), ``'scapy'`` (force the scapy dissector) or ``'raw'`` (force the
-    pure-Python decoder; ``'fallback'`` is accepted as an alias).  See the
+    pure-Python decoder; ``'fallback'`` is accepted as an alias).
+
+    ``dns_slow_ms`` / ``tcp_slow_ms`` override the slow DNS response / TCP
+    connect thresholds for both engines (defaults ``DNS_SLOW_MS`` = 500 and
+    ``TCP_SLOW_CONNECT_MS`` = 1000; must be positive finite numbers).
+    ``raw_auto_min_bytes`` overrides the auto-engine size threshold (default
+    ``RAW_AUTO_MIN_BYTES`` = 512 KiB, or the ``NETOPS_RAW_AUTO_MIN_BYTES``
+    environment variable; an explicit kwarg wins over the env var; must be a
+    positive whole number).  Invalid values raise ``ValueError``.  See the
     module docstring for details and the resulting ``meta.engine`` values.
     """
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"pcap file not found: {p}")
     requested = _normalize_engine(engine)
-    mode = _select_engine(str(p), requested, p.stat().st_size)
+    dns_ms, tcp_ms = _slow_thresholds(dns_slow_ms, tcp_slow_ms)
+    raw_min = (None if raw_auto_min_bytes is None
+               else _resolve_raw_auto_min_bytes(raw_auto_min_bytes))
+    mode = _select_engine(str(p), requested, p.stat().st_size, raw_auto_min_bytes=raw_min)
     if mode == "raw":
-        return _analyze_raw(str(p), target, max_packets, engine="raw")
+        return _analyze_raw(str(p), target, max_packets, engine="raw",
+                            dns_slow_ms=dns_ms, tcp_slow_ms=tcp_ms)
     try:
-        return _analyze_scapy(str(p), target, max_packets)
+        return _analyze_scapy(str(p), target, max_packets,
+                              dns_slow_ms=dns_ms, tcp_slow_ms=tcp_ms)
     except ImportError:
-        return _analyze_raw(str(p), target, max_packets, engine="raw")
+        return _analyze_raw(str(p), target, max_packets, engine="raw",
+                            dns_slow_ms=dns_ms, tcp_slow_ms=tcp_ms)

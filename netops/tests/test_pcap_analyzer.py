@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,10 +14,11 @@ except Exception:  # pragma: no cover
     HAVE_SCAPY = False
 
 BASE_TS = 1_700_000_000.0
-REAL_SAMPLE = Path(
-    r"C:\Users\guoyu\AppData\Roaming\LobsterAI\dsh-profile\attachments\v1\files\e1"
-    r"\e1c48c7c98a840bff0de51a53c55c72c48bcb7f60b6670f7eef33f44d0dbe7b8\39153161215.pcapng"
-)
+# Optional real capture for structural/parity smoke; never hard-code a machine path.
+# Set NETOPS_REAL_SAMPLE to a pcap/pcapng path to run the test locally.
+_REAL_ENV = os.environ.get("NETOPS_REAL_SAMPLE", "").strip()
+REAL_SAMPLE = (Path(_REAL_ENV) if _REAL_ENV else
+               Path(__file__).resolve().parents[2] / "netops" / "logs" / "pcap" / "real-sample.pcapng")
 
 
 def _stamp(pkts):
@@ -695,6 +697,150 @@ class PcapAnalyzerTests(unittest.TestCase):
         self.assertEqual(slow[2]["first"], slow[2]["last"])
         ef = analyzer._analyze_fallback(str(p), None, None)
         self.assertEqual(ef["tcp"]["slow_flows"], slow)
+
+    # ---------------- configurable slow thresholds (dns_slow_ms / tcp_slow_ms) ----------------
+
+    def test_configurable_dns_slow_threshold_scapy_raw_and_fallback(self):
+        specs = [
+            ("fast.example.com", 101, 53301, BASE_TS, BASE_TS + 0.02),
+            ("mid.example.com", 102, 53302, BASE_TS + 0.10, BASE_TS + 0.75),    # 650 ms
+            ("slow.example.com", 103, 53303, BASE_TS + 0.80, BASE_TS + 1.70),   # 900 ms
+        ]
+        pkts, times = [], []
+        for qname, ident, sport, qt, rt in specs:
+            q, r = _dns_pair_timed(qname, ident, sport)
+            pkts += [q, r]
+            times += [qt, rt]
+        pkts += _pad(4)
+        times += [BASE_TS + 1.80 + i * 0.01 for i in range(4)]
+        p = self._write_timed("cfg_dns_slow.pcap", pkts, times)
+        normal = decide(analyzer.analyze_pcap(p), table_path=self.dir / "none.json")
+        self.assertEqual((normal["diagnosis"], normal["confidence"]), ("正常", "high"))
+
+        # Custom 10 ms: all three responses are slow; threshold echoed everywhere.
+        ev = analyzer.analyze_pcap(p, dns_slow_ms=10)
+        self.assertEqual(ev["meta"]["engine"], "scapy")
+        self.assertEqual(ev["dns"]["latency_ms"], {
+            "samples": 3, "avg_ms": 523.33, "p95_ms": 900.0, "max_ms": 900.0,
+            "slow_count": 3, "slow_threshold_ms": 10})
+        self.assertEqual([(x["qname"], x["latency_ms"], x["frame"], x["query_frame"])
+                          for x in ev["dns"]["slow_queries"]],
+                         [("slow.example.com.", 900.0, 6, 5),
+                          ("mid.example.com.", 650.0, 4, 3),
+                          ("fast.example.com.", 20.0, 2, 1)])
+        e = _expert(ev, "dns_slow")
+        self.assertEqual((e["frame"], e["flow"]),
+                         (6, "192.168.3.19:53303 -> 192.168.3.1:53"))
+        self.assertEqual(e["summary"], "DNS 响应慢：slow.example.com. 900 ms（共 3 条 ≥10ms）")
+        # Raw engine and fallback entry point honour the same kwarg with full parity.
+        ev_raw = analyzer.analyze_pcap(p, engine="raw", dns_slow_ms=10)
+        self.assertEqual(ev_raw["meta"]["engine"], "raw")
+        self.assertEqual(ev_raw["dns"], ev["dns"])
+        self.assertEqual(_expert_tuples(ev_raw), _expert_tuples(ev))
+        ef = analyzer._analyze_fallback(str(p), None, None, dns_slow_ms=10)
+        self.assertEqual(ef["meta"]["engine"], "fallback")
+        self.assertEqual(ef["dns"], ev["dns"])
+        self.assertEqual(_expert_tuples(ef), _expert_tuples(ev))
+        ev_scapy_direct = analyzer._analyze_scapy(str(p), None, None, dns_slow_ms=10)
+        self.assertEqual(ev_scapy_direct["dns"], ev["dns"])
+        self.assertEqual(_expert_tuples(ev_scapy_direct), _expert_tuples(ev))
+        d = decide(ev, table_path=self.dir / "none.json")
+        self.assertEqual((d["diagnosis"], d["confidence"]), ("正常", "high"))
+        self.assertIn("耗时指标", " ".join(d["evidence"]))
+
+        # Boundary: latency == threshold is slow (>=); just above excludes it.
+        ev_eq = analyzer.analyze_pcap(p, dns_slow_ms=650.0)
+        self.assertEqual(ev_eq["dns"]["latency_ms"]["slow_threshold_ms"], 650.0)
+        self.assertEqual([x["latency_ms"] for x in ev_eq["dns"]["slow_queries"]], [900.0, 650.0])
+        self.assertEqual(_expert(ev_eq, "dns_slow")["summary"],
+                         "DNS 响应慢：slow.example.com. 900 ms（共 2 条 ≥650ms）")
+        ev_above = analyzer.analyze_pcap(p, dns_slow_ms=650.01)
+        self.assertEqual(ev_above["dns"]["latency_ms"]["slow_threshold_ms"], 650.01)
+        self.assertEqual([x["latency_ms"] for x in ev_above["dns"]["slow_queries"]], [900.0])
+        self.assertEqual(_expert(ev_above, "dns_slow")["summary"],
+                         "DNS 响应慢：slow.example.com. 900 ms（共 1 条 ≥650.01ms）")
+
+        # A high threshold disables the slow expert without changing the verdict.
+        ev_hi = analyzer.analyze_pcap(p, dns_slow_ms=5000)
+        self.assertEqual(ev_hi["dns"]["slow_queries"], [])
+        self.assertEqual(ev_hi["dns"]["latency_ms"]["slow_count"], 0)
+        self.assertEqual(ev_hi["dns"]["latency_ms"]["slow_threshold_ms"], 5000)
+        self.assertFalse(any(x["code"] == "dns_slow" for x in ev_hi["experts"]))
+        self.assertEqual(decide(ev_hi, table_path=self.dir / "none.json")["diagnosis"], "正常")
+        # Both kwargs can be passed together; the TCP threshold is independent.
+        ev_both = analyzer.analyze_pcap(p, dns_slow_ms=10, tcp_slow_ms=7)
+        self.assertEqual(ev_both["dns"], ev["dns"])
+        self.assertEqual(ev_both["tcp"]["connect_rtt_ms"]["slow_threshold_ms"], 7)
+        ef_both = analyzer._analyze_fallback(str(p), None, None, dns_slow_ms=10, tcp_slow_ms=7)
+        self.assertEqual(ef_both["dns"], ev["dns"])
+        self.assertEqual(ef_both["tcp"]["connect_rtt_ms"]["slow_threshold_ms"], 7)
+
+    def test_configurable_tcp_slow_threshold_scapy_raw_and_fallback(self):
+        pkts = (_handshake(sport=50101) + _handshake(sport=50102) + _handshake(sport=50103)
+                + _pad(3))
+        times = [
+            BASE_TS, BASE_TS + 0.01, BASE_TS + 0.011,              # 10 ms
+            BASE_TS + 0.10, BASE_TS + 1.30, BASE_TS + 1.301,       # 1200 ms
+            BASE_TS + 1.40, BASE_TS + 1.70, BASE_TS + 1.701,       # 300 ms
+            BASE_TS + 1.80, BASE_TS + 1.81, BASE_TS + 1.82,        # pads
+        ]
+        p = self._write_timed("cfg_tcp_slow.pcap", pkts, times)
+        ev_default = analyzer.analyze_pcap(p)
+        self.assertEqual(ev_default["tcp"]["connect_rtt_ms"]["slow_threshold_ms"], 1000)
+        self.assertEqual([x["rtt_ms"] for x in ev_default["tcp"]["slow_connects"]], [1200.0])
+
+        # Custom 250 ms: the 300 ms handshake joins the slow list; anchor stays slowest.
+        ev = analyzer.analyze_pcap(p, tcp_slow_ms=250)
+        self.assertEqual(ev["meta"]["engine"], "scapy")
+        self.assertEqual(ev["tcp"]["connect_rtt_ms"], {
+            "samples": 3, "avg_ms": 503.33, "p95_ms": 1200.0, "max_ms": 1200.0,
+            "slow_count": 2, "slow_threshold_ms": 250})
+        self.assertEqual([(x["rtt_ms"], x["syn_frame"], x["synack_frame"], x["ts"])
+                          for x in ev["tcp"]["slow_connects"]],
+                         [(1200.0, 4, 5, round(BASE_TS + 1.30, 6)),
+                          (300.0, 7, 8, round(BASE_TS + 1.70, 6))])
+        e = _expert(ev, "tcp_slow_connect")
+        self.assertEqual((e["frame"], e["flow"]),
+                         (5, "192.168.3.19:50102 -> 93.184.216.34:443"))
+        self.assertEqual(e["summary"],
+                         "TCP 建连 RTT 偏高：192.168.3.19:50102 -> 93.184.216.34:443 1200 ms（共 2 条 ≥250ms）")
+        ev_raw = analyzer.analyze_pcap(p, engine="raw", tcp_slow_ms=250)
+        self.assertEqual(ev_raw["meta"]["engine"], "raw")
+        self.assertEqual(ev_raw["tcp"], ev["tcp"])
+        self.assertEqual(_expert_tuples(ev_raw), _expert_tuples(ev))
+        ef = analyzer._analyze_fallback(str(p), None, None, tcp_slow_ms=250)
+        self.assertEqual(ef["meta"]["engine"], "fallback")
+        self.assertEqual(ef["tcp"], ev["tcp"])
+        self.assertEqual(_expert_tuples(ef), _expert_tuples(ev))
+        ev_scapy_direct = analyzer._analyze_scapy(str(p), None, None, tcp_slow_ms=250)
+        self.assertEqual(ev_scapy_direct["tcp"], ev["tcp"])
+        self.assertEqual(_expert_tuples(ev_scapy_direct), _expert_tuples(ev))
+        d = decide(ev, table_path=self.dir / "none.json")
+        self.assertEqual((d["diagnosis"], d["confidence"]), ("正常", "high"))
+
+        # Boundary: RTT == threshold counts as slow (>=); just above excludes it.
+        ev_eq = analyzer.analyze_pcap(p, tcp_slow_ms=300.0)
+        self.assertEqual(ev_eq["tcp"]["connect_rtt_ms"]["slow_threshold_ms"], 300.0)
+        self.assertEqual([x["rtt_ms"] for x in ev_eq["tcp"]["slow_connects"]], [1200.0, 300.0])
+        self.assertEqual(_expert(ev_eq, "tcp_slow_connect")["summary"],
+                         "TCP 建连 RTT 偏高：192.168.3.19:50102 -> 93.184.216.34:443 1200 ms（共 2 条 ≥300ms）")
+        ev_above = analyzer.analyze_pcap(p, tcp_slow_ms=300.01)
+        self.assertEqual(ev_above["tcp"]["connect_rtt_ms"]["slow_threshold_ms"], 300.01)
+        self.assertEqual([x["rtt_ms"] for x in ev_above["tcp"]["slow_connects"]], [1200.0])
+        self.assertEqual(_expert(ev_above, "tcp_slow_connect")["summary"],
+                         "TCP 建连 RTT 偏高：192.168.3.19:50102 -> 93.184.216.34:443 1200 ms（共 1 条 ≥300.01ms）")
+
+        # A high threshold removes both the slow list and the warning expert.
+        ev_hi = analyzer.analyze_pcap(p, tcp_slow_ms=5000)
+        self.assertEqual(ev_hi["tcp"]["slow_connects"], [])
+        self.assertEqual(ev_hi["tcp"]["connect_rtt_ms"]["slow_count"], 0)
+        self.assertEqual(ev_hi["tcp"]["connect_rtt_ms"]["slow_threshold_ms"], 5000)
+        self.assertFalse(any(x["code"] == "tcp_slow_connect" for x in ev_hi["experts"]))
+        self.assertEqual(decide(ev_hi, table_path=self.dir / "none.json")["diagnosis"], "正常")
+        # A custom DNS threshold never leaks into the TCP threshold (and vice versa).
+        ev_mix = analyzer.analyze_pcap(p, dns_slow_ms=123, tcp_slow_ms=250)
+        self.assertEqual(ev_mix["dns"]["latency_ms"]["slow_threshold_ms"], 123)
+        self.assertEqual(ev_mix["tcp"], ev["tcp"])
 
     def test_tls_alert_names_mapping(self):
         self.assertEqual(analyzer.TLS_ALERT_NAMES, {
