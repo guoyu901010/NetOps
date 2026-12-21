@@ -52,6 +52,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 - [`SECURITY.md`](SECURITY.md)：安全策略、私下报告漏洞、敏感数据与 SSH/SNMP 安全建议。
 - [`CHANGELOG.md`](CHANGELOG.md)：版本变更记录（Keep a Changelog）。
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：第三方依赖许可与再分发注意（含 scapy GPL-2.0）。
+- [`NEXT_SESSION.md`](NEXT_SESSION.md)：当前 0.2.0 候选状态与待确认事项（维护者交接）。
 
 ## 测试与 CI
 
