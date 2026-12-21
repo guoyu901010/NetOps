@@ -65,12 +65,17 @@ def _client_hello(sni="example.com"):
 def _ipv6_dns_pair(qname="ipv6.example.com", answers=("2001:db8::1234", "2001:db8::5678"),
                    client="2001:db8::19", server="2001:db8::53", sport=53100, id=7):
     """DNS AAAA query + response over IPv6 (two AAAA records in the answer)."""
-    q = (Ether() / IPv6(src=client, dst=server) / UDP(sport=sport, dport=53)
+    # Explicit L2 addresses: Ether() without src/dst asks scapy for conf.iface.mac,
+    # which fails on Windows runners whose default interface is a missing
+    # 'Microsoft Loopback Adapter' (hosted CI error, 2026-12-21).
+    q = (Ether(src="00:11:22:33:44:55", dst="00:11:22:33:44:66") / IPv6(src=client, dst=server)
+         / UDP(sport=sport, dport=53)
          / DNS(id=id, qr=0, rd=1, qd=DNSQR(qname=qname, qtype="AAAA")))
     an = [DNSRR(rrname=qname, type="AAAA", ttl=60, rdata=addr) for addr in answers]
     resp = DNS(id=id, qr=1, aa=1, rd=1, ra=1, rcode=0,
                qd=DNSQR(qname=qname, qtype="AAAA"), an=an)
-    r = Ether() / IPv6(src=server, dst=client) / UDP(sport=53, dport=sport) / resp
+    r = (Ether(src="00:11:22:33:44:66", dst="00:11:22:33:44:55")
+         / IPv6(src=server, dst=client) / UDP(sport=53, dport=sport) / resp)
     return [q, r]
 
 
@@ -889,11 +894,13 @@ class PcapAnalyzerTests(unittest.TestCase):
         self.assertEqual(analyzer._analyze_fallback(str(p), "2001:db8::99", None)["conversations"], [])
 
     def test_fallback_ipv6_extension_header_aaaa_dns(self):
-        q = (Ether() / IPv6(src="2001:db8::19", dst="2001:db8::53") / IPv6ExtHdrHopByHop()
+        q = (Ether(src="00:11:22:33:44:55", dst="00:11:22:33:44:66")
+             / IPv6(src="2001:db8::19", dst="2001:db8::53") / IPv6ExtHdrHopByHop()
              / UDP(sport=53100, dport=53)
              / DNS(id=8, qr=0, rd=1, qd=DNSQR(qname="ext.example.com", qtype="AAAA")))
         an = [DNSRR(rrname="ext.example.com", type="AAAA", ttl=60, rdata="2001:db8::abcd")]
-        r = (Ether() / IPv6(src="2001:db8::53", dst="2001:db8::19") / IPv6ExtHdrHopByHop()
+        r = (Ether(src="00:11:22:33:44:66", dst="00:11:22:33:44:55")
+             / IPv6(src="2001:db8::53", dst="2001:db8::19") / IPv6ExtHdrHopByHop()
              / UDP(sport=53, dport=53100)
              / DNS(id=8, qr=1, qd=DNSQR(qname="ext.example.com", qtype="AAAA"), an=an))
         p = self._write_timed("fb_v6_ext.pcap", [q, r], [BASE_TS, BASE_TS + 0.7])
