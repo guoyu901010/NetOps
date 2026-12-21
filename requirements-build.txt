@@ -15,5 +15,5 @@ pillow==12.3.0
 # that therefore end up in dist/NetOps/_internal unless pinned/excluded; pin them so the
 # shipped bundle is reproducible (see THIRD_PARTY_NOTICES.md).
 cryptography==50.0.2
-bcrypt==5.0.0
-zstandard==0.25.0
+bcrypt==5.1.0
+zstandard==0.26.0

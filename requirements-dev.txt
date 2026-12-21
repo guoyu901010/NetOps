@@ -12,6 +12,6 @@
 # Inno Setup 6 (native ISCC.exe) is required only for packaging/build_installer.ps1.
 # Pillow is also used by icon tooling, not by the headless unit suite.
 scapy==2.8.0
-coverage==7.17.3
+coverage==7.18.0
 pywin32==312
-PyYAML==6.0.3
+PyYAML==6.0.5
