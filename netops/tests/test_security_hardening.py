@@ -125,7 +125,7 @@ class RedactionHelperTests(unittest.TestCase):
         ("local-user admin password simple S3cretAlpha", "S3cretAlpha"),
         ("local-user ops password cipher S3cretBravo", "S3cretBravo"),
         ("local-user admin password simple pass word with spaces", "pass word with spaces"),
-        ("local-user admin password irreversible-cipher <REDACTED_DEVICE_HASH> "S3cretRomeo"),
+        ("local-user admin password irreversible-cipher <REDACTED_DEVICE_HASH>", "S3cretRomeo"),
         ("password simple S3cretCharlie", "S3cretCharlie"),
         ("password cipher S3cretDelta", "S3cretDelta"),
         ("set authentication password simple S3cretEcho", "S3cretEcho"),

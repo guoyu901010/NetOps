@@ -302,7 +302,7 @@ class ParseSecurityPasswordTests(unittest.TestCase):
     ]
 
     UNFLAGGED = [
-        "local-user admin password irreversible-cipher <REDACTED_DEVICE_HASH>
+        "local-user admin password irreversible-cipher <REDACTED_DEVICE_HASH>",
         "username dave secret 5 S3cretSierra",
         "username eva secret 9 S3cretTango",
         "enable secret 5 S3cretVictor",
@@ -546,8 +546,8 @@ class PlaintextPasswordFindingTests(unittest.TestCase):
 
     def test_commands_per_vendor(self):
         expected = {
-            "huawei_vrp": ["local-user <用户名> password irreversible-cipher <REDACTED_DEVICE_HASH>
-            "h3c_comware": ["local-user <用户名> password irreversible-cipher <REDACTED_DEVICE_HASH>
+            "huawei_vrp": ["local-user <用户名> password irreversible-cipher <REDACTED_DEVICE_HASH>"],
+            "h3c_comware": ["local-user <用户名> password irreversible-cipher <REDACTED_DEVICE_HASH>"],
             "cisco_ios": ["username <用户名> secret <新口令>", "enable secret <新口令>"],
             "ruijie_rgos": ["username <用户名> secret <新口令>", "enable secret <新口令>"],
             "juniper_junos": [],
