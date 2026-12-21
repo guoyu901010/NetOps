@@ -4,7 +4,8 @@ param(
     [string]$SignThumbprint = '',
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
     [switch]$SkipInstaller,
-    [switch]$NoSign
+    [switch]$NoSign,
+    [switch]$IncludeDevSigning
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -14,23 +15,31 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 # self-signed: signatures are structurally valid but only become 'Valid' after the
 # certificate is explicitly trusted by the user (scripts\install-dev-cert.ps1).
 # Pass -SignPfx/-SignThumbprint to override, or -NoSign to force unsigned output.
+$devCertThumb = ''
+$devCertNotAfter = ''
+try {
+    $devCert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert -ErrorAction SilentlyContinue |
+        Where-Object { $_.Subject -eq 'CN=NetOps Local Code Signing' -and $_.HasPrivateKey } |
+        Sort-Object NotAfter -Descending | Select-Object -First 1
+    if ($devCert) {
+        $devCertThumb = $devCert.Thumbprint
+        $devCertNotAfter = $devCert.NotAfter.ToString('yyyy-MM-dd')
+    }
+} catch { Write-Warning "Dev certificate detection skipped: $_" }
 $usingDevCert = $false
-if (-not $NoSign -and -not $SignPfx -and -not $SignThumbprint) {
-    try {
-        $devCert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert -ErrorAction SilentlyContinue |
-            Where-Object { $_.Subject -eq 'CN=NetOps Local Code Signing' -and $_.HasPrivateKey } |
-            Sort-Object NotAfter -Descending | Select-Object -First 1
-        if ($devCert) {
-            $SignThumbprint = $devCert.Thumbprint
-            $usingDevCert = $true
-            Write-Host "[sign] Auto-detected local dev code-signing cert: CN=NetOps Local Code Signing (valid to $($devCert.NotAfter.ToString('yyyy-MM-dd')), thumb $($devCert.Thumbprint))"
-        }
-    } catch { Write-Warning "Dev certificate auto-detection skipped: $_" }
+if (-not $NoSign -and -not $SignPfx -and -not $SignThumbprint -and $devCertThumb) {
+    $SignThumbprint = $devCertThumb
+    $usingDevCert = $true
+    Write-Host "[sign] Auto-detected local dev code-signing cert: CN=NetOps Local Code Signing (valid to $devCertNotAfter, thumb $devCertThumb)"
 }
 if ($usingDevCert -and $TimestampUrl) {
     Write-Host '[sign] Self-signed dev cert: skipping RFC 3161 timestamp server (no public trust chain).'
     $TimestampUrl = ''
 }
+# dev-signing/ (public cert + trust helpers) is shipped only when signing with the dev
+# certificate (auto or explicit thumbprint) or when -IncludeDevSigning is passed.  With a
+# commercial PFX / other thumbprint it stays out of the zip/installer.
+$includeDevSigning = [bool]($usingDevCert -or $IncludeDevSigning -or ($devCertThumb -and $SignThumbprint -and ($SignThumbprint -eq $devCertThumb)))
 
 function Invoke-Sign([string[]]$paths) {
     if (-not $SignPfx -and -not $SignThumbprint) { return }
@@ -79,7 +88,7 @@ if (Test-Path "$root\packaging\使用说明.txt") {
     Copy-Item "$root\packaging\使用说明.txt" "$root\dist\NetOps\使用说明.txt" -Force
 }
 # Dev signing public cert + explanation, for internal users who want to trust the dev signature.
-if (Test-Path "$root\packaging\dev-signing\NetOps-Local-CodeSigning.cer") {
+if ($includeDevSigning -and (Test-Path "$root\packaging\dev-signing\NetOps-Local-CodeSigning.cer")) {
     New-Item -ItemType Directory -Force -Path "$root\dist\NetOps\dev-signing" | Out-Null
     Copy-Item "$root\packaging\dev-signing\NetOps-Local-CodeSigning.cer" "$root\dist\NetOps\dev-signing\" -Force
     if (Test-Path "$root\packaging\dev-signing\README.txt") {
