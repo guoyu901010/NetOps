@@ -55,13 +55,14 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 
 ## 测试与 CI
 
-- 全量：**855 项测试**（35 个文件），本地 0 skip；覆盖率约 79%（门槛 75%，以本地 CI 输出为准）。
+- 全量：**855 项测试**（35 个文件），本地 0 skip；覆盖率 **80.4%**（line-rate 0.8049；11,718 stmts / 2,286 miss；门槛 75%）。
 - 本地：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（compile → JSON 资产 → 测试+覆盖率 → CLI --help → doctor）。
 - GitHub Actions（`.github/workflows/ci.yml`，`windows-latest` + Python 3.13，Actions Node24）：
   - `Tests and coverage`：快速测试 + 覆盖率；
   - `Build and installer`：安装 Inno Setup 6.7.3 → `build_dist.ps1 -NoSign` → 校验 zip/Setup/哈希 → 运行安装器产物测试；
   - 另有手动 `.github/workflows/release.yml`（`workflow_dispatch`：tag/version/publish/prerelease；有 `SIGN_PFX_BASE64`+`SIGN_PFX_PASSWORD` secrets 时走 PFX 签名，否则 unsigned；`publish=true` 才创建 Release，且拒绝覆盖 `v0.1.0`）。
-  - 托管 runner 上会跳过无 `dist/` 的产物测试（test job）与无 Npcap 的硬件 sniff；build job 会实际跑安装器产物测试。具体以每次 run 的日志为准。
+  - **托管实跑（2026-12-21，commit 321ab6c）**：[run 50813310134](https://github.com/guoyu901010/NetOps/actions/runs/50813310134) **success**——`Ran 855 tests — OK (skipped=4)`（runner 环境相关跳过）；build job 实装 Inno 6.7.3、构建 zip/Setup、校验哈希并跑 21 项安装器/签名/工程测试通过；test job coverage `TOTAL 11718 2294 80%`、阈值通过。
+  - 分支保护要求上述两个 check 通过（strict）；secret scanning / push protection / Dependabot 已启用；详 [`HANDOVER.md`](HANDOVER.md) §23.10。
 
 ## 代码签名现状（重要）
 

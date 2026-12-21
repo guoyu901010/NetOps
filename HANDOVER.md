@@ -681,8 +681,17 @@ NetOps/
 - tag `v0.2.0` / Release / 发布：见 23.10（待确认）。
 
 ### 23.10 验证与 GitHub 结果
-- 本地：`python -m unittest discover -s netops/tests -t .` → **Ran 855 tests in 123.3s — OK**；`scripts/ci.ps1` → exit 0 / CI PASSED；coverage 80.49%。
-- 托管 CI / 分支保护 / 历史清洗 / tag / Release 结果：**待本轮推送后补**。
+- 本地：`python -m unittest discover -s netops/tests -t .` → **Ran 855 tests in 123.3s — OK**（0 skip）；`scripts/ci.ps1` → exit 0 / CI PASSED；coverage 80.49%（11,718 stmts / 2,286 miss；门槛 75%）。
+- **托管 CI 实跑成功**：commit `321ab6c` → run [50813310134](https://github.com/guoyu901010/NetOps/actions/runs/50813310134)（push main）**success**；两 job：
+  - `Tests and coverage (Windows, Python 3.13)`：success；`Ran 855 tests in 57.34s — OK (skipped=4)`（runner 无 Npcap / 无 dist 产物 / 无真实 pcap 样本等环境相关跳过）；`TOTAL 11718 2294 80%`、coverage 阈值通过；
+  - `Build and installer (Windows, Python 3.13)`：success；实际下载并安装 Inno Setup 6.7.3（SHA256 固定）→ `build_dist.ps1 -NoSign` → 855 tests OK → zip/Setup/SHA256SUMS 校验 → 安装器+签名+工程测试 `Ran 21 tests OK` → artifact 上传成功。
+- **托管踩坑与修复**（历史记录）：① 首次 scrub 后 run 50810093818（tag 06ac784）失败：正则替换把 `irreversible-cipher` 字符串里的闭合引号吃掉，导致 `compliance.py`/`test_compliance.py`/`test_security_hardening.py` SyntaxError；在 `2e60739` 修复全部 6 处字符串并重跑 117 项合规/安全测试 OK。② 主 run 50812505796 失败：`test_scheduled_tasks` 8 项在 runner 上因 `TEMP` 为 8.3 短路径（`RUNNER~1`）与 `Path.resolve()` 长路径不一致；改 `tmp = Path(td).resolve()`（22 处）后本地 34 项 OK；最终 run 50813310134 两 job 全绿。③ 修复 v0.1.0 tag 上相同 scrub 字符串损坏：worktree 基于 tag 修复 4 处 → 新 tag 指向 `d7fe669`（`v0.1.0` force-push；触发 tag run，结果见下）。
+- **分支保护**（API 设置成功）：`main` 需要两个 required checks（`Tests and coverage (Windows, Python 3.13)`、`Build and installer (Windows, Python 3.13)`，strict=true）；force push/删除关闭；linear history + conversation resolution；`enforce_admins=false`（owner 可应急直接推）。
+- **GitHub 安全设置**：secret scanning / push protection / Dependabot security updates / vulnerability alerts / automated security fixes / private vulnerability reporting = enabled；non-provider patterns 与 validity checks 请求返回 disabled（计划/账号限制）。
+- **Dependabot**：新增配置后被自动创建 4 个 PR（pillow 13、cryptography 51、python-minor-patch 组、旧 pillow PR）；已关闭（说明 v0.2.0 发布工具链 pin 先不动）并删除 dependabot 分支；`dependabot.yml` 加入 pillow/cryptography major ignore 以免噪音。分组 minor/patch 每周仍会检查。
+- **历史清洗后状态**：`git log --all -S '旧设备名'`/旧内网 IP/真实哈希 搜索为空；baseline/spec 已从历史移除；工作树与 HEAD 干净。未 fork/未发现 clone；旧 commit 若仍被 GitHub 缓存可能短时存在（无法强制 GitHub 立即 GC）。
+- **tag / Release**：`v0.1.0` tag 已清洗并修复（当前指向 `d7fe669`，release 资产仍是旧 0.1.0 自签构建）；**`v0.2.0` tag 与 GitHub Release 尚未创建**，待用户确认后发布（仓库 release workflow 已就绪）。
+- 当前 HEAD（文档提交前）：`321ab6c`；最新变更见 git log。
 
 ### 23.11 仍待人工确认 / 剩余
 1. **SignPath 申请**：仍需用户提供联系邮箱 + 同意 Terms/Code of Conduct；申请未提交。通过后接 SignPath 签名（发布者显示 SignPath Foundation），替换 dev 自签。

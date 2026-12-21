@@ -148,11 +148,11 @@
   - **`Tests and coverage`**：`pip install -r requirements-dev.txt` → `pwsh -NoProfile -File scripts/ci.ps1`；上传 `artifacts/coverage.xml`、`htmlcov/`、`doctor.json`（`continue-on-error: true`，账号配额不足不阻断）。
   - **`Build and installer`**：安装 Inno Setup 6.7.3（官方 release 安装包，SHA256 固定）→ `pip install -r requirements-build.txt` → `pwsh -NoProfile -File build_dist.ps1 -NoSign` → 校验 zip/NetOps.exe/NetOpsCLI.exe/Setup/SHA256SUMS → 运行 `test_installer_assets`（2 项产物测试不再 skip）+ `test_signing_assets` → 上传 `netops-windows-build` 产物（continue-on-error）。
 - 本地等价：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`：compile check → JSON 资产 parse → 测试+覆盖率（`scripts/coverage.ps1`）→ `netops --help` → `netops doctor --out artifacts/doctor.json`。`coverage.ps1` 支持 `-FailUnder`（默认 75）和 `-NoHtml/-NoXml`。
-- 覆盖率配置 `.coveragerc`：`source=netops`，`omit=netops/tests/*`，`fail_under=75`；当前 **855 项测试（35 个文件）**；本地全量 855 OK（0 skip），覆盖率与最新托管 run 以 CI 输出为准（0.1.0 时为 79.70%）。
+- 覆盖率配置 `.coveragerc`：`source=netops`，`omit=netops/tests/*`，`fail_under=75`；当前 **855 项测试（35 个文件）**；本地全量 855 OK（0 skip）、覆盖率 80.49%（11,718 stmts / 2,286 miss）；托管 run `TOTAL 11718 2294 80%` 通过。
 - **硬件抓包测试与管道挂起（根因已隔离）**：`test_capture_live.py` 的 3 项硬件 sniff 用例在**子 Python 进程**执行（`stdout=DEVNULL, stderr=DEVNULL, timeout=45~60`）；`scripts/coverage.ps1` 不设 `NETOPS_SKIP_LIVE_HW`，本地全跑；`NETOPS_SKIP_LIVE_HW=1` 仅作紧急跳过开关。托管 runner 无 Npcap → 3 项 skip；`test_pcap_analyzer` 的 real-sample 测试需设置 `NETOPS_REAL_SAMPLE`（本地默认 `netops/logs/pcap/real-sample.pcapng`，被 gitignore），托管无样本 → 1 项 skip。
 - `.github/workflows/release.yml`：**手动** `workflow_dispatch`（`tag`、可选 `version`、`publish` 默认 false、`prerelease` 默认 true）。校验 tag 语义/版本一致/main 来源；`SIGN_PFX_BASE64`+`SIGN_PFX_PASSWORD` 同时存在则用 PFX 签名并要求 Authenticode `Valid`，否则 unsigned 构建；上传 zip/Setup/SHA256SUMS/LICENSE artifact；仅 `publish=true` 才用 `gh release create` 发布（拒绝覆盖 `v0.1.0`）。当前没有配置签名 secrets。
 - `requirements-dev.txt`：`scapy==2.8.0`、`coverage==7.17.3`、`pywin32==312`、`PyYAML==6.0.3`；`requirements-build.txt` 另加 `pyinstaller==6.22.3`、`pillow==12.3.0`、`cryptography==50.0.2`、`bcrypt==5.0.0`、`zstandard==0.25.0`。`.gitignore` 还忽略 `netops/known_hosts(.old)`、`NetOps.spec`。
-- **托管 CI 历史**：0.1.0（714 项）曾实跑全绿（main/tag run 50795982398 / 50796013651、50796804740）；0.2.0 的工作流（两个 job + Node24）在本次推送后于托管 runner 实跑，结果见仓库 Actions 页与 `HANDOVER.md` §23。
+- **托管 CI 结果**：0.2.0 候选 commit `321ab6c` → [run 50813310134](https://github.com/guoyu901010/NetOps/actions/runs/50813310134) **success**：`Tests and coverage`（855 OK skipped=4、coverage 80%）+ `Build and installer`（Inno 6.7.3、855 OK、zip/Setup 校验、21 项安装器/签名/工程测试 OK、artifact 上传成功）。托管踩坑与修复见 `HANDOVER.md` §23.10；`v0.1.0` 旧 tag 已重新清洗并修复（d7fe669）。
 
 ## 打包发布 / 安装 / 签名
 
