@@ -1,0 +1,21 @@
+! Ruijie RGOS Software, Version 11.0(4)B12
+!
+version 12.5
+!
+hostname RG-SW01
+!
+vlan 10
+!
+vlan 20
+!
+interface GigabitEthernet 0/1
+ switchport mode trunk
+ switchport trunk allowed vlan only 10,20
+!
+interface GigabitEthernet 0/2
+ switchport mode access
+ switchport access vlan 10
+!
+interface Vlan 10
+ ip address 192.168.10.1 255.255.255.0
+!

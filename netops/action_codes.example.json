@@ -1,0 +1,27 @@
+{
+  "_comment": "仅演示动作码表结构，不含真实动作码。请复制为 netops/action_codes.json 并填入你自己的动作码；未提供该文件时所有故障决策输出 ESCALATE。",
+  "version": 1,
+  "codes": {
+    "<YOUR_ACTION_CODE>": {
+      "category": "DNS 解析失败",
+      "description": "用户自定义动作码及其说明",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "domains": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "default_params": {},
+      "rollback": "用户填写回滚方式",
+      "requires_approval": true
+    },
+    "<YOUR_HEALTHY_NOOP_CODE>": {
+      "category": "正常",
+      "description": "可选：健康时返回的无需处置动作码",
+      "params_schema": { "type": "object", "properties": {} },
+      "default_params": {},
+      "rollback": "无",
+      "requires_approval": true
+    }
+  }
+}

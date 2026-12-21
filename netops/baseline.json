@@ -1,0 +1,96 @@
+{
+  "schema": "netops.evidence.v1",
+  "host": "guoyu-windows",
+  "role": "diagnostic-decision-layer",
+  "mutated": false,
+  "snapshots": [
+    {
+      "round": 1,
+      "ts": "2026-12-19T20:48:17+08:00",
+      "trigger": "no-alert",
+      "link": {
+        "wlan": { "status": "Up", "speed": "866.7 Mbps", "connected": true },
+        "ethernet": { "status": "Disconnected", "speed": "0 bps" },
+        "tailscale": { "status": "Up", "speed": "100 Gbps" },
+        "veth": { "status": "Up", "speed": "10 Gbps" },
+        "events_24h": "none"
+      },
+      "network": {
+        "default_routes": [
+          { "nexthop": "192.168.3.1", "iface": "WLAN", "metric": 0 },
+          { "nexthop": "10.222.138.65", "iface": "以太网", "metric": 256 }
+        ],
+        "gateway_ping": true,
+        "dns": {
+          "servers": { "WLAN": "192.168.3.1", "以太网": "10.221.200.251" },
+          "www.baidu.com": "124.237.178.35,124.237.178.212",
+          "example.com": "172.66.147.243,104.20.23.154",
+          "github.com": "20.247.166.64"
+        }
+      },
+      "proxy": {
+        "env": "none",
+        "wininet": { "enable": 1, "server": "127.0.0.1:7890" },
+        "winhttp": "direct",
+        "port_7890_listen": { "owner": "FlClashCore", "pid": 16236 }
+      },
+      "app": {
+        "tcp_443_223.5.5.5": true,
+        "tcp_443_www.baidu.com": true,
+        "https_via_proxy": { "status": 200, "len": 227 },
+        "https_direct": { "status": 200, "len": 227 }
+      },
+      "verdict": "healthy",
+      "decision": { "diagnosis": "未知", "confidence": "low", "action": "ESCALATE", "missing": ["动作码表", "故障告警描述"] }
+    },
+    {
+      "round": 2,
+      "ts": "2026-12-19T20:53:00+08:00",
+      "trigger": "no-alert-recheck",
+      "link": { "wlan": "Up", "ethernet": "Disconnected", "tailscale": "Up", "veth": "Up" },
+      "network": {
+        "default_routes": [
+          { "nexthop": "192.168.3.1", "iface": "WLAN", "metric": 0 },
+          { "nexthop": "10.222.138.65", "iface": "以太网", "metric": 256 }
+        ],
+        "gateway_ping": true,
+        "dns": {
+          "www.baidu.com": "124.237.178.35,124.237.178.212",
+          "example.com": "172.66.147.243,104.20.23.154",
+          "github.com": "57.155.223.240",
+          "www.zhihu.com": "123.54.208.173,150.138.234.105,182.40.68.184,150.139.230.233"
+        }
+      },
+      "proxy": {
+        "wininet": { "enable": 1, "server": "127.0.0.1:7890" },
+        "port_7890_listen": { "owner": "FlClashCore", "pid": 16236 }
+      },
+      "app": {
+        "tcp_443_223.5.5.5": true,
+        "https_via_proxy": { "status": 200, "len": 227 },
+        "https_direct": { "status": 200, "len": 227 }
+      },
+      "drift_vs_round1": "none (github.com A 记录为 CDN 变化，非故障)",
+      "verdict": "healthy",
+      "decision": { "diagnosis": "未知", "confidence": "low", "action": "ESCALATE", "missing": ["动作码表", "故障告警描述"] }
+    },
+    {
+      "round": 3,
+      "ts": "2026-12-19T21:00:00+08:00",
+      "trigger": "no-alert-recheck",
+      "link": { "veth": "Up 10 Gbps", "wlan": "Up 866.7 Mbps", "tailscale": "Up 100 Gbps" },
+      "network": { "default_route": "192.168.3.1 via WLAN metric=0", "gateway_ping": true, "dns_baidu": "124.237.178.35,124.237.178.212" },
+      "proxy": { "wininet": { "enable": 1, "server": "127.0.0.1:7890" }, "port_7890_listen": { "owner": "FlClashCore", "pid": 16236 } },
+      "app": { "tcp_443_223.5.5.5": true, "https_via_proxy": 200, "https_direct": 200 },
+      "drift_vs_round1": "none",
+      "verdict": "healthy",
+      "decision": { "diagnosis": "未知", "confidence": "low", "action": "ESCALATE", "missing": ["动作码表", "故障告警描述"] }
+    }
+  ],
+  "observations": [
+    "以太网处于 Disconnected，但仍保留 169.254.226.157/10.222.138.82 地址与 metric 256 的默认路由；未启用接口不参与选路，属残留配置非故障",
+    "WinINET 系统代理启用（127.0.0.1:7890）且与 FlClashCore 进程一致，未见漂移",
+    "WLAN 为无线接口，FullDuplex=false 属正常",
+    "驱动未暴露 CRC/discard 计数器，链路层误差计数不可得"
+  ]
+}

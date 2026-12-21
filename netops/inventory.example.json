@@ -1,0 +1,22 @@
+{
+  "_comment": "复制为 netops/inventory.json 并填写真实设备；默认 SSH 只读 display 命令；protocol=snmp 时用 SNMP v1/v2c 只读 GET/GETNEXT（需 snmp_community）。",
+  "devices": [
+    {
+      "name": "YunCunChu-SW01",
+      "vendor": "huawei_vrp",
+      "host": "192.0.2.10",
+      "port": 22,
+      "user": "netops-ro",
+      "key": "C:\\Users\\<user>\\.ssh\\id_ed25519"
+    },
+    {
+      "name": "Core-SW02",
+      "vendor": "huawei_vrp",
+      "host": "192.0.2.20",
+      "protocol": "snmp",
+      "snmp_community": "public",
+      "snmp_port": 161,
+      "snmp_timeout": 2.0
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "schema": "netops.device-evidence.v1",
+  "meta": {
+    "device": "Test-SW01",
+    "version": null,
+    "source": "ssh:test",
+    "mode": "online",
+    "ts": "2026-12-19T21:00:00+08:00",
+    "mutated": false,
+    "commands": []
+  },
+  "vlans": [
+    10,
+    20,
+    3004
+  ],
+  "vlan_details": {},
+  "interfaces": {},
+  "interface_brief": [],
+  "stp": {
+    "mode": null,
+    "disabled_ports": []
+  },
+  "errors": [
+    {
+      "section": "ssh",
+      "command": "display version",
+      "error": "timeout after 20s"
+    }
+  ]
+}

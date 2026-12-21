@@ -1,0 +1,8 @@
+!
+version V3.00.20
+!
+hostname ZXR10-R02
+!
+interface gei_0/0/0
+ ip address 10.1.1.1 255.255.255.0
+!

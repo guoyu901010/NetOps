@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "netops/schema/device-evidence.v1.json",
+  "title": "NetOps Huawei VRP device evidence v1",
+  "type": "object",
+  "required": ["schema", "meta", "interfaces", "stp"],
+  "properties": {
+    "schema": { "const": "netops.device-evidence.v1" },
+    "meta": {
+      "type": "object",
+      "required": ["mode", "ts", "mutated"],
+      "properties": {
+        "device": { "type": ["string", "null"] },
+        "version": { "type": ["string", "null"] },
+        "vendor": { "enum": ["huawei_vrp", "h3c_comware", "cisco_ios", "ruijie_rgos", "juniper_junos", "zte_zxros", "generic"] },
+        "vendor_label": { "type": "string" },
+        "source": { "type": "string" },
+        "mode": { "enum": ["offline", "online"] },
+        "ts": { "type": "string" },
+        "mutated": { "const": false },
+        "commands": { "type": "array", "items": { "type": "string" } },
+        "collector": { "type": "string", "description": "Optional collector id, e.g. 'snmp' for the read-only SNMP collector." }
+      }
+    },
+    "vlans": { "type": "array", "items": { "type": "integer" } },
+    "vlan_details": { "type": "object" },
+    "interfaces": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["name", "kind"],
+        "properties": {
+          "name": { "type": "string" },
+          "kind": { "enum": ["physical", "vlanif", "eth-trunk", "subinterface"] },
+          "link_type": { "type": ["string", "null"] },
+          "pvid": { "type": ["integer", "null"] },
+          "allow_pass": { "type": "array", "items": { "type": "string" } },
+          "stp": { "type": ["string", "null"] },
+          "shutdown": { "type": "boolean" },
+          "ip": { "type": ["object", "null"] }
+        }
+      }
+    },
+    "interface_brief": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "phy": { "type": "string" },
+          "protocol": { "type": "string" },
+          "in_errors": { "type": ["integer", "null"] },
+          "out_errors": { "type": ["integer", "null"] }
+        }
+      }
+    },
+    "stp": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": ["string", "null"] },
+        "disabled_ports": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "routing": {
+      "type": "object",
+      "properties": {
+        "default_routes": { "type": "array", "items": { "type": "string" } },
+        "static_routes": { "type": "array", "items": { "type": "string" } },
+        "dynamic_protocols": { "type": "array", "items": { "type": "string" } },
+        "has_default_route": { "type": "boolean" }
+      }
+    },
+    "errors": { "type": "array", "items": { "type": "object" } },
+    "security": {
+      "type": "object",
+      "description": "Advisory security/compliance extraction (netops.device.compliance.parse_security). Optional; older evidence may omit it.",
+      "properties": {
+        "telnet_lines": { "type": "array", "items": { "type": "string" } },
+        "snmp_community_lines": { "type": "array", "items": { "type": "string" } },
+        "snmp_v3_lines": { "type": "array", "items": { "type": "string" } },
+        "http_plain_lines": { "type": "array", "items": { "type": "string" } },
+        "https_lines": { "type": "array", "items": { "type": "string" } },
+        "plaintext_password_lines": { "type": "array", "items": { "type": "string" } },
+        "weak_password_policy_lines": { "type": "array", "items": { "type": "string" } },
+        "bpdu_guard": { "type": "boolean" }
+      }
+    },
+    "snmp": { "type": "object", "description": "Optional SNMP system summary (sys_descr/sys_name/sys_uptime_s/if_number); never contains the community string." },
+    "intent": {
+      "type": "object",
+      "description": "Optional planning baseline. auto=true is set for multi-baseline auto-selection.",
+      "properties": {
+        "config": { "type": "string" },
+        "source": { "type": "string" },
+        "auto": { "type": "boolean" },
+        "matched_by": { "type": ["string", "null"] },
+        "candidates": { "type": "array", "items": { "type": "string" } },
+        "device": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

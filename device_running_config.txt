@@ -1,0 +1,813 @@
+display current-configuration
+!Software Version V200R019C00SPC500
+#
+sysname YunCunChu-SW01
+#
+vcmp role transparent
+#
+vlan batch 2 to 10 20 1023 3004
+#
+authentication-profile name ault_authen_profile
+authentication-profile name default_authen_profile
+authentication-profile name dot1x_authen_profile
+authentication-profile name dot1xmac_authen_profile
+authentication-profile name mac_authen_profile
+authentication-profile name multi_authen_profile
+authentication-profile name portal_authen_profile
+#
+telnet server enable
+#
+clock timezone UTC add 08:00:00
+#
+diffserv domain default
+#
+radius-server template default
+#
+pki realm default
+#
+free-rule-template name default_free_rule
+#
+portal-access-profile name portal_access_profile
+#
+drop-profile default
+#
+vlan 2
+ description ZX-01
+vlan 3
+ description ZX-02
+vlan 4
+ description ZX-03
+vlan 5
+ description ZX-04
+vlan 6
+ description ZX-05
+vlan 7
+ description ZX-06
+vlan 8
+ description ZX-07
+vlan 9
+ description ZX-08
+vlan 10
+ description NeiWng1
+vlan 20
+ description NeiWng2
+#
+aaa
+ authentication-scheme default
+  authentication-mode local
+ authentication-scheme radius
+  authentication-mode radius
+ authorization-scheme default
+  authorization-mode local
+ accounting-scheme default
+  accounting-mode none
+ local-aaa-user password policy administrator
+  password history record number 0
+  password expire 0
+ domain default
+  authentication-scheme radius
+  accounting-scheme default
+  radius-server default
+ domain default_admin
+  authentication-scheme default
+  accounting-scheme default
+ local-user admin password irreversible-cipher $1c$$}{LUeb,O3$)&He$'0s=9EQQ`H1&a[$3w}/P<W2)Q_0%+AtrA}M$
+ local-user admin privilege level 15
+ local-user admin service-type terminal http
+ local-user aaa@huawei privilege level 15
+#
+interface Vlanif10
+ ip address 192.168.11.1 255.255.255.0
+#
+interface Vlanif20
+ ip address 192.168.12.1 255.255.255.0
+#
+interface Vlanif1023
+ ip address 172.18.0.1 255.255.255.252
+#
+interface Vlanif3004
+ ip address 10.255.1.1 255.255.255.0
+#
+interface Eth-Trunk125
+ port link-type access
+ port default vlan 3004
+#
+interface Ethernet0/0/0
+#
+interface XGigabitEthernet1/0/0
+ flow-control
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+ stp disable
+#
+interface XGigabitEthernet1/0/1
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/2
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/3
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/4
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/5
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/6
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/7
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/8
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/9
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/10
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/11
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/12
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/13
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/14
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/15
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/16
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/17
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/18
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/19
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/20
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/21
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/22
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/23
+ port link-type trunk
+ port trunk pvid vlan 10
+ port trunk allow-pass vlan 10 to 3004
+#
+interface XGigabitEthernet1/0/24
+ undo portswitch
+#
+interface XGigabitEthernet1/0/24.2
+ description ZX-01
+ ip address 172.16.12.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/24.3
+ description ZX-02
+ ip address 172.16.12.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/24.4
+ description ZX-03
+ ip address 172.16.12.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/24.5
+ description ZX-04
+ ip address 172.16.12.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/24.6
+ description ZX-05
+ ip address 172.16.12.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/24.7
+ description ZX-06
+ ip address 172.16.12.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/24.8
+ description ZX-07
+ ip address 172.16.12.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/24.9
+ description ZX-08
+ ip address 172.16.12.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/25
+ undo portswitch
+#
+interface XGigabitEthernet1/0/25.2
+ description ZX-01
+ ip address 172.16.13.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/25.3
+ description ZX-02
+ ip address 172.16.13.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/25.4
+ description ZX-03
+ ip address 172.16.13.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/25.5
+ description ZX-04
+ ip address 172.16.13.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/25.6
+ description ZX-05
+ ip address 172.16.13.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/25.7
+ description ZX-06
+ ip address 172.16.13.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/25.8
+ description ZX-07
+ ip address 172.16.13.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/25.9
+ description ZX-08
+ ip address 172.16.13.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/26
+ undo portswitch
+#
+interface XGigabitEthernet1/0/26.2
+ description ZX-01
+ ip address 172.16.14.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/26.3
+ description ZX-02
+ ip address 172.16.14.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/26.4
+ description ZX-03
+ ip address 172.16.14.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/26.5
+ description ZX-04
+ ip address 172.16.14.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/26.6
+ description ZX-05
+ ip address 172.16.14.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/26.7
+ description ZX-06
+ ip address 172.16.14.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/26.8
+ description ZX-07
+ ip address 172.16.14.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/26.9
+ description ZX-08
+ ip address 172.16.14.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/27
+ undo portswitch
+#
+interface XGigabitEthernet1/0/27.2
+ description ZX-01
+ ip address 172.16.15.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/27.3
+ description ZX-02
+ ip address 172.16.15.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/27.4
+ description ZX-03
+ ip address 172.16.15.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/27.5
+ description ZX-04
+ ip address 172.16.15.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/27.6
+ description ZX-05
+ ip address 172.16.15.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/27.7
+ description ZX-06
+ ip address 172.16.15.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/27.8
+ description ZX-07
+ ip address 172.16.15.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/27.9
+ description ZX-08
+ ip address 172.16.15.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/28
+ undo portswitch
+#
+interface XGigabitEthernet1/0/28.2
+ description ZX-01
+ ip address 172.16.16.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/28.3
+ description ZX-02
+ ip address 172.16.16.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/28.4
+ description ZX-03
+ ip address 172.16.16.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/28.5
+ description ZX-04
+ ip address 172.16.16.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/28.6
+ description ZX-05
+ ip address 172.16.16.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/28.7
+ description ZX-06
+ ip address 172.16.16.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/28.8
+ description ZX-07
+ ip address 172.16.16.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/28.9
+ description ZX-08
+ ip address 172.16.16.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/29
+ undo portswitch
+#
+interface XGigabitEthernet1/0/29.2
+ description ZX-01
+ ip address 172.16.17.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/29.3
+ description ZX-02
+ ip address 172.16.17.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/29.4
+ description ZX-03
+ ip address 172.16.17.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/29.5
+ description ZX-04
+ ip address 172.16.17.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/29.6
+ description ZX-05
+ ip address 172.16.17.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/29.7
+ description ZX-06
+ ip address 172.16.17.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/29.8
+ description ZX-07
+ ip address 172.16.17.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/29.9
+ description ZX-08
+ ip address 172.16.17.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/30
+ undo portswitch
+ description ZX-04
+ ip address 172.16.19.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/30.2
+ description ZX-01
+ ip address 172.16.18.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/30.3
+ description ZX-02
+ ip address 172.16.18.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/30.4
+ description ZX-03
+ ip address 172.16.18.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/30.5
+ description ZX-04
+ ip address 172.16.18.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/30.6
+ description ZX-05
+ ip address 172.16.18.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/30.7
+ description ZX-06
+ ip address 172.16.18.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/30.8
+ description ZX-07
+ ip address 172.16.18.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/30.9
+ description ZX-08
+ ip address 172.16.18.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/31
+ undo portswitch
+#
+interface XGigabitEthernet1/0/31.2
+ description ZX-01
+ ip address 172.16.19.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/31.3
+ description ZX-02
+ ip address 172.16.19.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/31.4
+ description ZX-03
+#
+interface XGigabitEthernet1/0/31.5
+ description ZX-04
+ ip address 172.16.19.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/31.6
+ description ZX-05
+ ip address 172.16.19.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/31.7
+ description ZX-06
+ ip address 172.16.19.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/31.8
+ description ZX-07
+ ip address 172.16.19.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/31.9
+ description ZX-08
+ ip address 172.16.19.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/32
+ undo portswitch
+#
+interface XGigabitEthernet1/0/32.2
+ description ZX-01
+ ip address 172.16.20.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/32.3
+ description ZX-02
+ ip address 172.16.20.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/32.4
+ description ZX-03
+ ip address 172.16.20.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/32.5
+ description ZX-04
+ ip address 172.16.20.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/32.6
+ description ZX-05
+ ip address 172.16.20.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/32.7
+ description ZX-06
+ ip address 172.16.20.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/32.8
+ description ZX-07
+ ip address 172.16.20.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/32.9
+ description ZX-08
+ ip address 172.16.20.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/33
+ undo portswitch
+#
+interface XGigabitEthernet1/0/33.2
+ description ZX-01
+ ip address 172.16.21.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/33.3
+ description ZX-02
+ ip address 172.16.21.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/33.4
+ description ZX-03
+ ip address 172.16.21.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/33.5
+ description ZX-04
+ ip address 172.16.21.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/33.6
+ description ZX-05
+ ip address 172.16.21.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/33.7
+ description ZX-06
+ ip address 172.16.21.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/33.8
+ description ZX-07
+ ip address 172.16.21.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/33.9
+ description ZX-08
+ ip address 172.16.21.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/34
+ undo portswitch
+#
+interface XGigabitEthernet1/0/34.2
+ description ZX-01
+ ip address 172.16.22.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/34.3
+ description ZX-02
+ ip address 172.16.22.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/34.4
+ description ZX-03
+ ip address 172.16.22.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/34.5
+ description ZX-04
+ ip address 172.16.22.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/34.6
+ description ZX-05
+ ip address 172.16.22.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/34.7
+ description ZX-06
+ ip address 172.16.22.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/34.8
+ description ZX-07
+ ip address 172.16.22.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/34.9
+ description ZX-08
+ ip address 172.16.22.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/35
+ undo portswitch
+#
+interface XGigabitEthernet1/0/35.2
+ description ZX-01
+ ip address 172.16.23.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/35.3
+ description ZX-02
+ ip address 172.16.23.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/35.4
+ description ZX-03
+ ip address 172.16.23.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/35.5
+ description ZX-04
+ ip address 172.16.23.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/35.6
+ description ZX-05
+ ip address 172.16.23.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/35.7
+ description ZX-06
+ ip address 172.16.23.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/35.8
+ description ZX-07
+ ip address 172.16.23.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/35.9
+ description ZX-08
+ ip address 172.16.23.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/36
+ undo portswitch
+#
+interface XGigabitEthernet1/0/36.2
+ description ZX-01
+ ip address 172.16.24.1 255.255.255.252
+#
+interface XGigabitEthernet1/0/36.3
+ description ZX-02
+ ip address 172.16.24.5 255.255.255.252
+#
+interface XGigabitEthernet1/0/36.4
+ description ZX-03
+ ip address 172.16.24.9 255.255.255.252
+#
+interface XGigabitEthernet1/0/36.5
+ description ZX-04
+ ip address 172.16.24.13 255.255.255.252
+#
+interface XGigabitEthernet1/0/36.6
+ description ZX-05
+ ip address 172.16.24.17 255.255.255.252
+#
+interface XGigabitEthernet1/0/36.7
+ description ZX-06
+ ip address 172.16.24.21 255.255.255.252
+#
+interface XGigabitEthernet1/0/36.8
+ description ZX-07
+ ip address 172.16.24.25 255.255.255.252
+#
+interface XGigabitEthernet1/0/36.9
+ description ZX-08
+ ip address 172.16.24.29 255.255.255.252
+#
+interface XGigabitEthernet1/0/37
+#
+interface XGigabitEthernet1/0/38
+#
+interface XGigabitEthernet1/0/39
+#
+interface XGigabitEthernet1/0/40
+#
+interface XGigabitEthernet1/0/41
+#
+interface XGigabitEthernet1/0/42
+#
+interface XGigabitEthernet1/0/43
+#
+interface XGigabitEthernet1/0/44
+#
+interface XGigabitEthernet1/0/45
+#
+interface XGigabitEthernet1/0/46
+#
+interface XGigabitEthernet1/0/47
+#
+interface XGigabitEthernet2/0/0
+#
+interface XGigabitEthernet2/0/1
+#
+interface XGigabitEthernet2/0/2
+#
+interface XGigabitEthernet2/0/3
+#
+interface XGigabitEthernet2/0/4
+#
+interface XGigabitEthernet2/0/5
+#
+interface XGigabitEthernet2/0/6
+#
+interface XGigabitEthernet2/0/7
+#
+interface XGigabitEthernet2/0/8
+#
+interface XGigabitEthernet2/0/9
+#
+interface XGigabitEthernet2/0/10
+#
+interface XGigabitEthernet2/0/11
+#
+interface XGigabitEthernet2/0/12
+#
+interface XGigabitEthernet2/0/13
+#
+interface XGigabitEthernet2/0/14
+#
+interface XGigabitEthernet2/0/15
+#
+interface XGigabitEthernet2/0/16
+#
+interface XGigabitEthernet2/0/17
+#
+interface XGigabitEthernet2/0/18
+#
+interface XGigabitEthernet2/0/19
+#
+interface XGigabitEthernet2/0/20
+#
+interface XGigabitEthernet2/0/21
+#
+interface XGigabitEthernet2/0/22
+#
+interface XGigabitEthernet2/0/23
+#
+interface XGigabitEthernet2/0/24
+#
+interface XGigabitEthernet2/0/25
+#
+interface XGigabitEthernet2/0/26
+#
+interface XGigabitEthernet2/0/27
+#
+interface XGigabitEthernet2/0/28
+#
+interface XGigabitEthernet2/0/29
+#
+interface XGigabitEthernet2/0/30
+#
+interface XGigabitEthernet2/0/31
+#
+interface XGigabitEthernet2/0/32
+#
+interface XGigabitEthernet2/0/33
+#
+interface XGigabitEthernet2/0/34
+#
+interface XGigabitEthernet2/0/35
+#
+interface XGigabitEthernet2/0/36
+#
+interface XGigabitEthernet2/0/37
+#
+interface XGigabitEthernet2/0/38
+#
+interface XGigabitEthernet2/0/39
+#
+interface XGigabitEthernet2/0/40
+#
+interface XGigabitEthernet2/0/41
+#
+interface XGigabitEthernet2/0/42
+#
+interface XGigabitEthernet2/0/43
+#
+interface XGigabitEthernet2/0/44
+#
+interface XGigabitEthernet2/0/45
+#
+interface XGigabitEthernet2/0/46
+#
+interface XGigabitEthernet2/0/47
+#
+interface NULL0
+#
+ssh server cipher aes256_ctr aes128_ctr
+ssh server hmac sha2_256
+ssh client cipher aes256_ctr aes128_ctr
+ssh client hmac sha2_256
+ssh server dh-exchange min-len 2048
+#
+user-interface con 0
+ authentication-mode none
+user-interface vty 0 4
+user-interface vty 16 20
+#
+dot1x-access-profile name dot1x_access_profile
+#
+mac-access-profile name mac_access_profile
+#
+ops
+#
+return
+<YunCunChu-SW01>

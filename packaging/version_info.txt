@@ -1,0 +1,20 @@
+# Template rendered by build_dist.ps1 from netops.__version__ into build/version_info.txt.
+# Placeholders: @VERSION@ = x.y.z, @VERSION4@ = x.y.z.0, @VERSION_TUPLE@ = x, y, z, 0.
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=(@VERSION_TUPLE@), prodvers=(@VERSION_TUPLE@), mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[
+    StringFileInfo([
+      StringTable('080404B0', [
+        StringStruct('CompanyName', 'NetOps'),
+        StringStruct('FileDescription', 'NetOps 网络诊断助手'),
+        StringStruct('FileVersion', '@VERSION4@'),
+        StringStruct('InternalName', 'NetOps'),
+        StringStruct('LegalCopyright', 'NetOps'),
+        StringStruct('OriginalFilename', 'NetOps.exe'),
+        StringStruct('ProductName', 'NetOps 网络诊断助手'),
+        StringStruct('ProductVersion', '@VERSION@')
+      ])
+    ]),
+    VarFileInfo([VarStruct('Translation', [2052, 1200])])
+  ]
+)

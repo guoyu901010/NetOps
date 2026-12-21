@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "codes": {
+    "T_DNS_FIX": {
+      "category": "DNS 解析失败",
+      "description": "test mapping for DNS",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "domains": {
+            "type": "array"
+          }
+        }
+      },
+      "default_params": {
+        "mode": "test"
+      },
+      "rollback": "restore dns config",
+      "requires_approval": true
+    }
+  }
+}

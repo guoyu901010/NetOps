@@ -1,0 +1,27 @@
+!
+! Cisco IOS-XE Software, Version 16.09.04
+version 16.9
+!
+hostname XE-SW01
+!
+vlan 10
+ name users
+!
+vlan 20
+ name voice
+!
+vlan 30
+ name mgmt
+!
+interface GigabitEthernet0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ switchport trunk allowed vlan add 30
+!
+interface GigabitEthernet0/2
+ no switchport
+ ip address 10.1.1.1 255.255.255.252
+ no shutdown
+!
+ip route 0.0.0.0 0.0.0.0 10.1.1.2
+!

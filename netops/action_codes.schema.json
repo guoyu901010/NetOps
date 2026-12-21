@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "netops/action_codes.schema.json",
+  "title": "NetOps action code table (user-supplied)",
+  "type": "object",
+  "required": ["version", "codes"],
+  "properties": {
+    "version": { "type": "integer" },
+    "codes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["category"],
+        "properties": {
+          "category": { "type": "string", "description": "诊断类别，需与 decision.diagnosis 完全一致" },
+          "categories": { "type": "array", "items": { "type": "string" } },
+          "description": { "type": "string" },
+          "params_schema": { "type": "object" },
+          "default_params": { "type": "object" },
+          "rollback": { "type": "string" },
+          "requires_approval": { "type": "boolean", "const": true }
+        }
+      }
+    }
+  }
+}

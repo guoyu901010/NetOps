@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "netops/schema/pcap-evidence.v1.json",
+  "title": "NetOps pcap evidence v1",
+  "type": "object",
+  "required": ["schema", "meta", "protocols", "conversations", "dns", "tcp", "tls", "icmp", "arp", "experts"],
+  "properties": {
+    "schema": { "const": "netops.pcap-evidence.v1" },
+    "meta": {
+      "type": "object",
+      "required": ["file", "ts", "packets", "bytes", "mutated"],
+      "properties": {
+        "file": { "type": "string" },
+        "ts": { "type": "string" },
+        "target": { "type": ["string", "null"] },
+        "packets": { "type": "integer" },
+        "bytes": { "type": "integer" },
+        "duration_s": { "type": "number" },
+        "truncated": { "type": "boolean" },
+        "mutated": { "const": false },
+        "engine": { "type": "string" }
+      }
+    },
+    "protocols": { "type": "object", "additionalProperties": { "type": "integer" } },
+    "conversations": { "type": "array", "items": { "type": "object" } },
+    "dns": {
+      "type": "object",
+      "required": ["rcodes", "timeouts"],
+      "properties": {
+        "query_count": { "type": "integer" },
+        "response_count": { "type": "integer" },
+        "rcodes": { "type": "object" },
+        "timeouts": { "type": "integer" },
+        "records": { "type": "array", "items": { "type": "object" } },
+        "latency_ms": { "type": "object", "description": "DNS response latency stats: samples/avg_ms/p95_ms/max_ms/slow_count/slow_threshold_ms" },
+        "slow_queries": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "tcp": {
+      "type": "object",
+      "properties": {
+        "syn_no_reply": { "type": "array", "items": { "type": "object" } },
+        "rst": { "type": "array", "items": { "type": "object" } },
+        "retrans": { "type": "integer" },
+        "retrans_rate": { "type": "number" },
+        "dup_ack": { "type": "integer" },
+        "zero_window": { "type": "integer" },
+        "handshake_failures": { "type": "array", "items": { "type": "object" } },
+        "connect_rtt_ms": { "type": "object", "description": "TCP SYN->SYN-ACK RTT stats: samples/avg_ms/p95_ms/max_ms/slow_count/slow_threshold_ms" },
+        "slow_connects": { "type": "array", "items": { "type": "object" } },
+        "slow_flows": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "tls": {
+      "type": "object",
+      "properties": {
+        "client_hellos": { "type": "integer" },
+        "server_hellos": { "type": "integer" },
+        "sni": { "type": "array", "items": { "type": "string" } },
+        "alerts": { "type": "array", "items": { "type": "object" } },
+        "handshake_failures": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "icmp": {
+      "type": "object",
+      "properties": {
+        "by_type_code": { "type": "object" },
+        "unreachable": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "arp": {
+      "type": "object",
+      "properties": {
+        "requests": { "type": "integer" },
+        "replies": { "type": "integer" },
+        "unanswered": { "type": "array", "items": { "type": "object" } },
+        "ip_mac_conflicts": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "experts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["severity", "code", "summary"],
+        "properties": {
+          "severity": { "enum": ["error", "warning", "note"] },
+          "code": { "type": "string" },
+          "frame": { "type": "integer" },
+          "ts": { "type": "number" },
+          "summary": { "type": "string" },
+          "flow": { "type": "string" }
+        }
+      }
+    }
+  }
+}

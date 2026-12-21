@@ -1,0 +1,53 @@
+{
+  "schema": "netops.device-evidence.v1",
+  "meta": {
+    "device": "Test-SW01",
+    "version": "V200R019C00SPC500",
+    "source": "fixture",
+    "mode": "offline",
+    "ts": "2026-12-19T21:00:00+08:00",
+    "mutated": false,
+    "commands": []
+  },
+  "vlans": [
+    10,
+    20,
+    3004
+  ],
+  "vlan_details": {},
+  "interfaces": {
+    "XGigabitEthernet1/0/0": {
+      "name": "XGigabitEthernet1/0/0",
+      "kind": "physical",
+      "link_type": "trunk",
+      "pvid": 10,
+      "allow_pass": [
+        "10",
+        "3004"
+      ],
+      "stp": null,
+      "shutdown": false,
+      "ip": null,
+      "description": null,
+      "eth_trunk": null
+    },
+    "XGigabitEthernet1/0/2": {
+      "name": "XGigabitEthernet1/0/2",
+      "kind": "physical",
+      "link_type": "trunk",
+      "pvid": 10,
+      "allow_pass": [],
+      "stp": null,
+      "shutdown": false,
+      "ip": null,
+      "description": null,
+      "eth_trunk": null
+    }
+  },
+  "interface_brief": [],
+  "stp": {
+    "mode": null,
+    "disabled_ports": []
+  },
+  "errors": []
+}

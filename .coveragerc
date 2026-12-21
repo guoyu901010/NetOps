@@ -1,0 +1,27 @@
+# Coverage configuration for NetOps (offline unit suite).
+# Used by scripts/coverage.ps1 and plain `coverage run/report/xml/html` from the repo root.
+[run]
+source = netops
+omit = netops/tests/*
+branch = False
+
+[report]
+omit = netops/tests/*
+show_missing = True
+skip_covered = False
+fail_under = 75
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+
+[xml]
+output = artifacts/coverage.xml
+
+[html]
+directory = artifacts/htmlcov
+title = NetOps coverage report
+
+[paths]
+source =
+    netops
+    */netops
