@@ -200,3 +200,7 @@ netops/
 ```
 
 当前 714 个用例（33 个测试文件）：端点/设备/抓包/动作码表/冲突/覆盖度/厂家解析/SSH/漂移/批量/执行层/审计/历史/无头 GUI/交付体验；抓包覆盖专家锚点、IPv6 AAAA、DNS/TCP 耗时与慢流 Top、TLS 失败原因、回退 IPv6/TLS、异常卡片点击定位；修复闭环、诊断包、合规检查、多基线、在线批量/SNMP/巡检趋势；工程化覆盖 `test_gui_split.py` 9 项（冻结 AST 基线，无 skip）、`test_pcap_perf.py` 10 项 + `test_pcap_analyzer.py` +4、`test_engineering_assets.py` 16 项、`test_cli_entry.py` 12 项（打包 CLI 入口/脚本/合并）、安装器测试 15 项（含版本单一来源 3 项）、`test_signing_assets.py` 6 项（自签证书/脚本/文档/子进程隔离）、`test_cli_console_encoding.py` 2 项（GBK 控制台 √ 降级）。
+
+## 许可
+
+[MIT](../LICENSE) © 2026 guoyu901010。第三方依赖保留各自许可（scapy GPL-2.0、pywin32 PSF、Pillow HPND 等）。

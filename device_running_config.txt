@@ -71,7 +71,7 @@ aaa
  domain default_admin
   authentication-scheme default
   accounting-scheme default
- local-user admin password irreversible-cipher $1c$$}{LUeb,O3$)&He$'0s=9EQQ`H1&a[$3w}/P<W2)Q_0%+AtrA}M$
+ local-user admin password irreversible-cipher <REDACTED_DEVICE_HASH>
  local-user admin privilege level 15
  local-user admin service-type terminal http
  local-user aaa@huawei privilege level 15
