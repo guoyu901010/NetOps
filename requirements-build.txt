@@ -7,4 +7,4 @@
 #   Override the location with packaging/build_installer.ps1 -Iscc <path>.
 -r requirements-dev.txt
 pyinstaller==6.22.3
-pillow==12.3.0
+pillow==13.0.0
