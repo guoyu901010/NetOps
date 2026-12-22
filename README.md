@@ -21,9 +21,9 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 
 ## 快速开始
 
-预构建见 [GitHub Releases](https://github.com/guoyu901010/NetOps/releases)：最新 [v0.2.1](https://github.com/guoyu901010/NetOps/releases/tag/v0.2.1)（pre-release，自签开发证书，**内部评估用**）。
+预构建见 [GitHub Releases](https://github.com/guoyu901010/NetOps/releases)：最新 [v0.3.0](https://github.com/guoyu901010/NetOps/releases/tag/v0.3.0)（pre-release，自签开发证书，**内部评估用**）。
 
-v0.2.1 资产：`NetOps-v0.2.1-win64.zip`（33,803,605 B / SHA256 `1611bfb904ce7f96e2bb733be8ff9700d3ae85a9db17b2d98cd665bae426bd49`）、`NetOps-Setup.exe`（29,823,776 B / SHA256 `2be7e6442f6e7cd164882e5af9a7aee60a7f50ecf94892a2217f48a11e576fb8`）、`SHA256SUMS.txt`、`LICENSE`。
+v0.3.0 资产：`NetOps-v0.3.0-win64.zip`（34,108,422 B / SHA256 `b4297a8d9a1b67db5627cfc2677f963e37873f5e6282aade761d147b9080be1d`）、`NetOps-Setup.exe`（30,406,416 B / SHA256 `bff71593e856621e4b595253bd995aaafe83a63ddb999cab71e85e89e5d6cab0`）、`SHA256SUMS.txt`、`LICENSE`。
 
 环境：Windows 10/11 x64；源码运行需 Python 3.13；实时抓包需自行安装 [Npcap](https://npcap.com/#download)（**不随本程序分发**，再分发需 Nmap 的 OEM 许可）。
 
@@ -70,12 +70,13 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
   - **v0.2.0 发布实跑（2026-12-22）**：发布 commit `fcc7979` → [run 50939861762](https://github.com/guoyu901010/NetOps/actions/runs/50939861762) **success**；tag `v0.2.0` → [run 50940367195](https://github.com/guoyu901010/NetOps/actions/runs/50940367195) **success**（test job `Ran 855 tests — OK (skipped=4)`、`TOTAL 11718 2294 80%`；build job 21 项资产测试 OK）；合并 Dependabot PR #5 后 main `3e4f6e5` → [run 50941917558](https://github.com/guoyu901010/NetOps/actions/runs/50941917558) **success**。
   - **本轮改进（2026-12-22，commit 5962c65）**：[run 50952407070](https://github.com/guoyu901010/NetOps/actions/runs/50952407070) **success**（test job `Ran 864 tests — OK (skipped=4)`、`TOTAL 11846 2251 81%`；build job Pillow 13.0.0 + 21 项资产测试 OK）。
   - **v0.2.1 发布实跑（2026-12-22）**：发布 commit `741e621` → [run 50960874628](https://github.com/guoyu901010/NetOps/actions/runs/50960874628) **success**；tag `v0.2.1` → [run 50961503554](https://github.com/guoyu901010/NetOps/actions/runs/50961503554) **success**（test job `Ran 877 tests — OK (skipped=4)`、`TOTAL 11871 2251 81%`；build job 含定时脚本的 zip/Setup + 22 项资产测试 OK）。
+  - **v0.3.0 发布实跑（2026-12-22）**：发布 commit `fbaf801` → [run 51054945522](https://github.com/guoyu901010/NetOps/actions/runs/51054945522) **success**；tag `v0.3.0` → [run 51055724493](https://github.com/guoyu901010/NetOps/actions/runs/51055724493) **success**（test job `Ran 1104 tests — OK (skipped=4)`、`TOTAL 15058 2590 5354 773 81%`；build 22 项资产测试 OK）。注：首个 release commit `0c9f5d9` 的 hosted test job 因 requirements-dev 缺 cryptography 失败（run 51053856531），`ca28747`/`fbaf801` 修复后绿。
   - 分支保护要求上述两个 check 通过（strict）；secret scanning / push protection / Dependabot 已启用；详 [`HANDOVER.md`](HANDOVER.md) §23.10。
 
 ## 代码签名现状（重要）
 
 - 当前 `dist/` 里的预构建（本地生成）使用自签开发证书 `CN=NetOps Local Code Signing` 签名：**本机已导入信任 → Valid**；其它机器默认不信任。内部试用可运行 `dev-signing\install-dev-cert.ps1`。
-- **对外开放的受信任签名**：SignPath Foundation 免费开源签名申请尚未提交（2026-12-22 维护者决定暂缓，见 `packaging/SIGNPATH.md`）；`v0.2.1` pre-release 仍是自签开发证书，请不要把当前构建当作公开受信发布。
+- **对外开放的受信任签名**：SignPath Foundation 免费开源签名申请尚未提交（2026-12-22 维护者决定暂缓，见 `packaging/SIGNPATH.md`）；`v0.3.0` pre-release 仍是自签开发证书，请不要把当前构建当作公开受信发布。
 - 商业/组织受信证书或 SignPath 通过后的重建清单：`packaging/CERTIFICATES.md`。
 
 ## Code signing policy

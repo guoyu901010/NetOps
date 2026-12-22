@@ -882,9 +882,10 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 - `test_gui_split.py`：EXPECTED_METHODS 112→115（新增 `_open_inventory_dialog`、`_online_device_timeout_value`、`_check_update`），`gui_split_baseline.json` 按新哈希刷新（_build_device/_run_online_batch/_set_online_controls/_build_pcap/_build_settings 等）。
 - 新测试：`test_cli_snmp_flags.py`（5 项：collect 覆盖、无 flag 不变、online-batch 转发、analyze_inventory 合并、v3 hint）；`test_pcap_frames_presenter.py`（5）；`test_gui_headless` +2（per-device timeout 输入/转发 + 设置页检查更新按钮）。
 - docs：README（能力/测试数/覆盖率/Code signing policy/CI 行/资产）；netops README（命令表/配置/测试）；ARCHITECTURE；使用说明；CHANGELOG `[0.3.0] - 2026-12-22`；本 §27；NEXT_SESSION。
-- 构建：先 `Move-Item dist $env:TEMP\netops-dist-0.2.1-backup` → `pwsh -File build_dist.ps1`；结果：__BUILD_RESULTS__
-- 托管 CI：main `__MAIN_SHA__` → run __MAIN_RUN__ success；tag `v0.3.0` → run __TAG_RUN__ success（test job `Ran 1104 — OK (skipped=4)`、`TOTAL ...`；build 资产测试）。
-- Release：id `__RELEASE_ID__` — <https://github.com/guoyu901010/NetOps/releases/tag/v0.3.0>（pre-release，自签 dev cert）；资产 4 个，API digest 与本地一致。
+- 构建：先 `Move-Item dist $env:TEMP\netops-dist-0.2.1-backup` → `pwsh -File build_dist.ps1`；结果：`NetOps-v0.3.0-win64.zip` 34,108,422 B / SHA256 `b4297a8d9a1b67db5627cfc2677f963e37873f5e6282aade761d147b9080be1d`（zip 1411 entries；新 .py 在 PyInstaller PYZ 内，仍含 scripts/ + SCHEDULING.md）；`NetOps-Setup.exe` 30,406,416 B / SHA256 `bff71593e856621e4b595253bd995aaafe83a63ddb999cab71e85e89e5d6cab0`；`NetOps.exe` 8,760,424 / `NetOpsCLI.exe` 8,494,504；FileVersion 0.3.0.0；三 exe Valid；解压 selftest 8/8；`NetOpsCLI --version` = netops 0.3.0；安装器 silent 冒烟通过。
+- 托管 CI：main `fbaf801` → run [51054945522](https://github.com/guoyu901010/NetOps/actions/runs/51054945522) success；tag `v0.3.0` → run [51055724493](https://github.com/guoyu901010/NetOps/actions/runs/51055724493) success（test job `Ran 1104 — OK (skipped=4)`、`TOTAL 15058 2590 5354 773 81%`；build 22 项资产测试 OK）。
+- **托管踩坑（重要）**：首个 release commit `0c9f5d9` 的 hosted test job 失败（run 51053856531）——CI test 只装 requirements-dev，而 `test_snmp_v3` 需要 `cryptography`（此前只在 requirements-build 里）。修复：requirements-dev 加 `cryptography==50.0.2` + test pin 断言（`ca28747` 只改了 README 行；`fbaf801` 才真正加了依赖——CRLF 文本用 `\n` replace 没命中白跑一次）；随后 51054945522、51055724493 绿。**改 requirements-dev 文件注意 CRLF**。
+- Release：id `492798366` — <https://github.com/guoyu901010/NetOps/releases/tag/v0.3.0>（pre-release，自签 dev cert）；资产 4 个，API digest 与本地一致。
 - 旧 dist 备份保留；v0.2.1 等旧 release 未动。
 
 ### 27.8 仍待 / 明确未做（别误称已完成）
@@ -898,4 +899,4 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 - 真实鼠标级 GUI 验收仍未做（Tk+CUA 限制）；per-device/hard 超时线程不能强杀（daemon 弃置）；errors 只在无任何接口数据时出现。
 
 ### 27.9 文档最终提交
-- 代码/发布 commit `__MAIN_SHA__` → CI run __MAIN_RUN__；tag v0.3.0 → run __TAG_RUN__；其后 docs-only commit（HANDOVER §27/NEXT_SESSION/README CI 行/CHANGELOG 链接）→ 再等 CI 绿。最新 main SHA 以 `git log -1` 为准。
+- 代码/发布 commit `fbaf801` → CI run [51054945522](https://github.com/guoyu901010/NetOps/actions/runs/51054945522) success；tag `v0.3.0` → [51055724493](https://github.com/guoyu901010/NetOps/actions/runs/51055724493) success；其后 docs-only commit（HANDOVER §27 / NEXT_SESSION / README CI 行 / release 资产）→ 再等 CI 绿。最新 main SHA 以 `git log -1` 为准。

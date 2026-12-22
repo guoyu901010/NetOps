@@ -5,15 +5,15 @@
 
 ## 1. 一句话状态
 
-- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。`main` 在写此页时为 **`__MAIN_SHA__`**（v0.3.0 发布 commit），随后会再提交只含文档/CI 行的 commit，最新 SHA 以 `git log -1` 为准。工作树应干净。
-- **v0.3.0 已发布为 GitHub pre-release**（release id `__RELEASE_ID__`；tag `v0.3.0` → `__MAIN_SHA__`）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.3.0>。**自签 dev cert（CN=NetOps Local Code Signing，本机 Valid），内部评估用，非公开受信。**
+- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。`main` 在写此页时为 **`fbaf801`**（v0.3.0 发布 commit），随后会再提交只含文档/CI 行的 commit，最新 SHA 以 `git log -1` 为准。工作树应干净。
+- **v0.3.0 已发布为 GitHub pre-release**（release id `492798366`；tag `v0.3.0` → `fbaf801`）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.3.0>。**自签 dev cert（CN=NetOps Local Code Signing，本机 Valid），内部评估用，非公开受信。**
   - `NetOps-v0.3.0-win64.zip` **34,108,422 B** / SHA256 `b4297a8d9a1b67db5627cfc2677f963e37873f5e6282aade761d147b9080be1d`；zip **1411 entries**（新 .py 模块在 PyInstaller PYZ 内；仍含 scripts/ + SCHEDULING.md）
   - `NetOps-Setup.exe` **30,406,416 B** / SHA256 `bff71593e856621e4b595253bd995aaafe83a63ddb999cab71e85e89e5d6cab0`
   - `SHA256SUMS.txt` 175 B；`LICENSE` 1,084 B（© 2026 NetOps）
   - `NetOps.exe` 8,760,424 / `NetOpsCLI.exe` 8,494,504；FileVersion 0.3.0.0；三 exe Valid；解压 selftest 8/8；`NetOpsCLI --version` = netops 0.3.0；`--help` 含 `update`/`web`。
 - **测试：1104 tests / 46 files**（877 → 1104，+227；+11 测试文件）；`Ran 1104 tests — OK`；覆盖率 **line 82.84% / branch 77.75% / combined 81.51%**（12474/15058 lines，4163/5354 branches；`.coveragerc` branch=True，fail_under 75）。
 - `ruff check .`（E9/F，pyproject.toml）通过；`mypy`（config.py、device/names.py、trend.py）通过；`artifacts/sbom.cdx.json`（CycloneDX 1.5，本地 23 components）。
-- 托管 CI：main `__MAIN_SHA__` → __MAIN_RUN_LINK__；tag `v0.3.0` → __TAG_RUN_LINK__；docs commit → __DOCS_RUN_LINK__。
+- 托管 CI：main `fbaf801` → [run 51054945522](https://github.com/guoyu901010/NetOps/actions/runs/51054945522) **success**；tag `v0.3.0` → [run 51055724493](https://github.com/guoyu901010/NetOps/actions/runs/51055724493) **success**；docs commit → 写此页后的 docs-only commit（见 `git log -1`）→ Actions 最新 run（提交时尚未出结果，可查）。
 - v0.2.1（741e621）、v0.2.0（fcc7979）、v0.1.0 release 保留；旧 0.2.1 dist 备份在 `%TEMP%\netops-dist-0.2.1-backup`（可删）。**SignPath 仍暂缓未提交**；README 已加 "Code signing policy" 节。真机联调未做；Dependabot 仍 1 个 Pillow advisory（无 fix，构建期）。
 - 安装器 silent install/uninstall 冒烟：已通过（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /NOICONS /DIR=<临时>` rc=0；含 scripts/ + SCHEDULING.md；安装后 selftest 8/8；`unins000.exe /VERYSILENT` rc=0 后目录清除）。
 
@@ -58,6 +58,8 @@ Lead + 5 个 teammate 并行（task-5..9），全部在 HANDOVER §27 详述：
 
 ## 6. 本轮踩坑（避免重复）
 
+- **hosted test job 只装 requirements-dev**：新模块若 import 仅 build 的包（如 `cryptography` 用于 snmp_v3 AES），必须也 pin 进 requirements-dev，否则 hosted 报 `ModuleNotFoundError: cryptography`（首轮 0c9f5d9 的 test job 失败 run 51053856531；`fbaf801` 在 requirements-dev 加 `cryptography==50.0.2` 后绿）。
+- **CRLF 文本替换坑**：requirements-dev.txt / test_engineering_assets.py 是 CRLF；用 `'\n'` 字符串 replace 不会命中（本轮 `ca28747` 只提交了 README 行，真正依赖在 `fbaf801`）。改这些文件先 `replace(/\r\n/g,'\n')` 或按 `\r?\n` 匹配。
 - **版本 bump 后未重建前**：`test_installer_version_info` 会因旧 dist（0.2.1）失败；先把 dist 移走再 build_dist（build_dist 先跑全量测试，dist 缺失时产物测试 skip，构建后再跑全量有 0 skip）。
 - **构建与 ci.ps1 不要并发**：本轮 eng-gate 的 ci.ps1 与 build 有重叠风险；应等 build 完成再跑最终 ci。
 - 测试从 877 增到 1104，本地全量 ~196s；build_dist ≈6–7 min；超时预算要够。
