@@ -104,7 +104,7 @@ NetOps 网络诊断助手 —— 使用说明
   · dev-signing\ 仅在自签开发证书构建时随包附带；使用商业证书构建时不会包含。
 
 九、许可与第三方声明
-  · 本程序以 MIT 许可发布（见程序目录 LICENSE，版权 © 2026 guoyu901010）。
+  · 本程序以 MIT 许可发布（见程序目录 LICENSE，版权 © 2026 NetOps）。
   · 第三方依赖保留各自许可：程序目录 THIRD_PARTY_NOTICES.md 为摘要；scapy 为 GPL-2.0，完整文本见 licenses\scapy-GPL-2.0.txt。
   · 再分发本程序二进制时请保留 LICENSE、THIRD_PARTY_NOTICES.md、licenses\ 并遵守 GPL-2.0 等第三方条款。
 

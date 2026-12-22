@@ -219,4 +219,4 @@ netops/
 
 ## 许可
 
-[MIT](../LICENSE) © 2026 guoyu901010。第三方依赖保留各自许可（scapy GPL-2.0、pywin32 PSF、Pillow HPND 等）。
+[MIT](../LICENSE) © 2026 NetOps。第三方依赖保留各自许可（scapy GPL-2.0、pywin32 PSF、Pillow HPND 等）。

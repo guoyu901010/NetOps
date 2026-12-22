@@ -6,11 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases are published on the
 [GitHub Releases page](https://github.com/guoyu901010/NetOps/releases).
 
-## [0.2.0] - 2026-12-21 (release candidate)
+## [0.2.0] - 2026-12-22
 
-> Hardening, unattended operation, CI/release automation and open-source community docs. Prepared
-> but not yet published as a GitHub Release at the time of writing; binaries remain dev-signed until
-> trusted signing (SignPath / certificate) is available.
+> Hardening, unattended operation, CI/release automation and open-source community docs. Published
+> as a GitHub pre-release on 2026-12-22; Windows binaries are signed with the project's self-signed
+> development certificate (`CN=NetOps Local Code Signing`) for internal evaluation. The SignPath
+> Foundation application is on hold (not submitted); use a commercial/trusted certificate for a
+> publicly trusted release.
 
 ### Added
 
@@ -44,6 +46,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `python` on `PATH` (see the scripts for details).
 - Dependency and workflow updates from Dependabot are grouped for minor/patch releases (weekly,
   at most 5 open PRs per ecosystem).
+- `LICENSE` copyright holder is now `NetOps` (was `guoyu901010`); the GitHub repository owner is unchanged.
 
 ### Security
 
@@ -119,5 +122,6 @@ signature. Source is released under the MIT License.
   version control; SNMP community strings are not written to evidence. The prebuilt packages use a
   self-signed development certificate and must not be presented as publicly trusted releases.
 
-[Unreleased]: https://github.com/guoyu901010/NetOps/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/guoyu901010/NetOps/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0
 [0.1.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0

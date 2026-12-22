@@ -20,7 +20,9 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 
 ## 快速开始
 
-预构建见 [GitHub Releases](https://github.com/guoyu901010/NetOps/releases)（当前为自签开发证书，**内部评估用**；`v0.2.0` 候选构建待发布）。
+预构建见 [GitHub Releases](https://github.com/guoyu901010/NetOps/releases)：最新 [v0.2.0](https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0)（pre-release，自签开发证书，**内部评估用**）。
+
+v0.2.0 资产：`NetOps-v0.2.0-win64.zip`、`NetOps-Setup.exe`、`SHA256SUMS.txt`、`LICENSE`（校验哈希见 Release 页）。
 
 环境：Windows 10/11 x64；源码运行需 Python 3.13；实时抓包需自行安装 [Npcap](https://npcap.com/#download)（**不随本程序分发**，再分发需 Nmap 的 OEM 许可）。
 
@@ -52,7 +54,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 - [`SECURITY.md`](SECURITY.md)：安全策略、私下报告漏洞、敏感数据与 SSH/SNMP 安全建议。
 - [`CHANGELOG.md`](CHANGELOG.md)：版本变更记录（Keep a Changelog）。
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：第三方依赖许可与再分发注意（含 scapy GPL-2.0）。
-- [`NEXT_SESSION.md`](NEXT_SESSION.md)：当前 0.2.0 候选状态与待确认事项（维护者交接）。
+- [`NEXT_SESSION.md`](NEXT_SESSION.md)：当前 0.2.0 发布状态与后续事项（维护者交接）。
 
 ## 测试与 CI
 
@@ -68,12 +70,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 ## 代码签名现状（重要）
 
 - 当前 `dist/` 里的预构建（本地生成）使用自签开发证书 `CN=NetOps Local Code Signing` 签名：**本机已导入信任 → Valid**；其它机器默认不信任。内部试用可运行 `dev-signing\install-dev-cert.ps1`。
-- **对外开放的受信任签名**：正在准备 SignPath Foundation 免费开源签名申请（见 `packaging/SIGNPATH.md`）；通过前请不要把当前构建当作公开受信发布。
+- **对外开放的受信任签名**：SignPath Foundation 免费开源签名申请尚未提交（2026-12-22 维护者决定暂缓，见 `packaging/SIGNPATH.md`）；`v0.2.0` pre-release 仍是自签开发证书，请不要把当前构建当作公开受信发布。
 - 商业/组织受信证书或 SignPath 通过后的重建清单：`packaging/CERTIFICATES.md`。
 
 ## 许可
 
-[MIT](LICENSE) © 2026 guoyu901010
+[MIT](LICENSE) © 2026 NetOps
 
 第三方依赖保留各自许可：`scapy`（GPL-2.0）、`pywin32`（PSF）、`Pillow`（HPND）等；详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。贡献即按 MIT 协议（无需 CLA），见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 

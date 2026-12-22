@@ -2,7 +2,7 @@
 
 官方页面：<https://signpath.org/> · 条款：<https://signpath.org/terms> · 申请表：<https://signpath.org/apply>
 
-> 状态（2026-12-21 晚）：**尚未提交申请**；项目已选择 MIT 协议、仓库已公开，GitHub Release `v0.1.0` 已发布（<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>）；`v0.2.0` 已完成加固与构建候选（待确认发布/签名）。申请表单还需要维护者联系邮箱与对 Terms/Code of Conduct 的确认。
+> 状态（2026-12-22）：**尚未提交申请；维护者决定暂缓**（先发布 `v0.2.0` 自签 pre-release）。项目已选择 MIT 协议、仓库已公开；`v0.1.0` 与 `v0.2.0` 均已作为 pre-release 发布（<https://github.com/guoyu901010/NetOps/releases>），二进制使用自签开发证书。申请表仍需要维护者联系邮箱、姓名与对 Terms/Code of Conduct 的确认；提交前还需按条款补齐 “Code signing policy” 章节（见 §5 第 0 步）。
 > 审核结果与时长由 SignPath Foundation 决定；本文档是申请材料与通过后的接入步骤。
 
 ## 1. 免费签名是什么
@@ -20,9 +20,9 @@
 
 | 条件 | 状态 | 说明 |
 |---|---|---|
-| OSI 开源协议 | ✅ | 根目录 [`LICENSE`](../LICENSE) 为 MIT（© 2026 guoyu901010） |
+| OSI 开源协议 | ✅ | 根目录 [`LICENSE`](../LICENSE) 为 MIT（© 2026 NetOps） |
 | 公开仓库 | ✅（本轮改 public） | <https://github.com/guoyu901010/NetOps> |
-| 已发布（Released） | ✅ | GitHub Release `v0.1.0`（2026-12-21，pre-release）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0>；`v0.2.0` 候选待发布；当前预构建是自签开发证书，正式签名待 SignPath 通过后出新版 |
+| 已发布（Released） | ✅ | GitHub Release `v0.1.0`（2026-12-21，pre-release）与 `v0.2.0`（2026-12-22，pre-release）：<https://github.com/guoyu901010/NetOps/releases>；预构建均为自签开发证书；正式签名待 SignPath 通过后出新版 |
 | 有文档 | ✅ | 根 [`README.md`](../README.md)、[`netops/README.md`](../netops/README.md)、[`HANDOVER.md`](../HANDOVER.md)、`packaging/使用说明.txt` |
 | 活跃维护 | ✅ | 2026-12-19 起持续迭代，CI 通过 |
 | 无专有组件/商业双授权 | ✅ | 项目代码 MIT；依赖均为开源（scapy GPL-2.0、pywin32 PSF、Pillow HPND、PyYAML MIT、coverage Apache-2.0 等）；不包含闭源组件 |
@@ -32,6 +32,8 @@
 备注：`scapy` 为 GPL-2.0，PyInstaller 打包会把其放入便携包；发布二进制时请保留/遵守其 GPL 条款（源码链接、许可声明）。若审核方对此有疑问，可先提交申请确认。
 
 ## 3. 申请前还需要你（维护者）提供/确认
+
+**2026-12-22 维护者决定：暂缓提交申请**（先发布 v0.2.0 自签 pre-release）。恢复申请时先确认下列 1-3 并补齐 §5 第 0 步的条款要求。
 
 1. **联系邮箱**（SignPath 表单必填；建议用你能长期接收的邮箱）与姓名/称呼；
 2. 勾选同意 **Terms** 与 **Code of Conduct**（<https://signpath.org/terms>）；
@@ -54,6 +56,11 @@
 
 ## 5. 通过后的接入步骤（待办）
 
+0. **提交前必须补齐（SignPath Terms 的 “Specify a code signing policy” 要求，当前未做）**：
+   - 在 `README.md` 首页与 Release 页（download 页）用 “Code signing policy” 作标题/链接，写明 “Free code signing provided by SignPath.io, certificate by SignPath Foundation”；
+   - 写明团队角色与成员（本仓库当前为单人维护者，按实际如实填写）：Committers and reviewers: @guoyu901010；Approvers: @guoyu901010；
+   - 隐私政策链接或声明（可引用 README「安全与隐私」：不向其它网络系统传输信息，除用户明确发起的探测目标/采集设备；并说明第三方组件）；
+   - Release 页的 Download URL 字段应指向一个写明上述 policy 的页面（如 GitHub Releases 页 + README 链接）。
 1. 在 SignPath 创建项目 + signing policy（例如 `release-signing`），记录 `organization-id`、`project-slug`、`policy-slug`；把 API token 放进 GitHub repo secret `SIGNPATH_API_TOKEN`。
    仓库已有手动 `.github/workflows/release.yml`（build → 可选 PFX 签名 → 校验 → 可选 publish）与 `Build and installer` CI job，可作为接入基础；当前无 `SIGNPATH_*` secrets。
 2. 增加构建 job：在 `windows-latest` 上 `pip install -r requirements-build.txt`，安装 Inno Setup 6（choco/innosetup 或官网安装包），运行 `build_dist.ps1 -SkipInstaller`（先出 zip；安装器可在签名后另跑）；
