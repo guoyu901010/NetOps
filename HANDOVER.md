@@ -787,3 +787,44 @@ NetOps/
 
 ### 25.6 文档最终提交
 - 本轮代码提交 `5962c65` → CI run [50952407070](https://github.com/guoyu901010/NetOps/actions/runs/50952407070) success；本文档与 NEXT_SESSION 的更新提交在其后（只含文档）。最新 main SHA 以 `git log -1` 为准。
+
+---
+
+## 26. 2026-12-22 近午：v0.2.1 pre-release（趋势选项、定时脚本随包、CODE_OF_CONDUCT）
+
+用户在「发个 0.2.1 或继续做 backlog」后说「继续」→ 本轮继续做两项 backlog（趋势 GUI 天数 + 不含复测；定时巡检脚本随包）+ CODE_OF_CONDUCT，bump 0.2.1 并发布 pre-release。Lead + 2 teammate（`trend-ux` task-3 / `pkg-scheduler` task-4）。
+
+### 26.1 结果总览
+- 版本：`netops/__init__.py::__version__` 0.2.0 → **0.2.1**（`NetOps.iss` 默认、`build_cli.ps1` fallback、`delivery.py` fallback 同步）。
+- 测试：**877 tests / 35 files**（864 → 877，+13）；本地 `Ran 877 tests — OK`（0 skip）；`scripts/ci.ps1` exit 0；覆盖率 **81.11%**（line-rate 0.8111；11,871 stmts / 2,243 miss）。
+- 构建（从 release commit `741e621`）：`NetOps-v0.2.1-win64.zip` **33,803,605 B** / sha256 `1611bfb904ce7f96e2bb733be8ff9700d3ae85a9db17b2d98cd665bae426bd49`；zip entries **1411**（1407 + SCHEDULING.md + 3 个定时脚本）；`NetOps-Setup.exe` **29,823,776 B** / sha256 `2be7e6442f6e7cd164882e5af9a7aee60a7f50ecf94892a2217f48a11e576fb8`；`NetOps.exe` 8,592,856 / `NetOpsCLI.exe` 8,361,400；FileVersion 0.2.1.0；三 exe Valid（CN=NetOps Local Code Signing）；解压 selftest 8/8；`NetOpsCLI --version` = netops 0.2.1。
+- 托管 CI：main `741e621` → run [50960874628](https://github.com/guoyu901010/NetOps/actions/runs/50960874628) **success**；tag `v0.2.1` → run [50961503554](https://github.com/guoyu901010/NetOps/actions/runs/50961503554) **success**（test job `Ran 877 — OK (skipped=4)`、`TOTAL 11871 2251 81%`；build 22 项资产测试 OK）。
+- GitHub Release v0.2.1 pre-release：id `492197841`；<https://github.com/guoyu901010/NetOps/releases/tag/v0.2.1>；2026-12-22 11:19 +08；资产 4 个（zip / Setup / SHA256SUMS / LICENSE 1084 B，© 2026 NetOps），API digest 与本地一致。tag `v0.2.1` → `741e621`。
+- 旧 v0.2.0（fcc7979）与 v0.1.0 release 保留；Dependabot 仍 1 个 Pillow advisory（无 fix）。版本 bump 时把旧 dist（0.2.0）移到 `%TEMP%\netops-dist-0.2.0-backup`，构建后新 dist 为 0.2.1。
+
+### 26.2 趋势（trend-ux，task-3）
+- `netops/trend.py::build_trend(..., exclude_retests=False)`：`trigger == "retest"` 的记录在 current / previous / per_day / top_diagnoses 全部排除；返回 dict 新增 `exclude_retests`；`trend_summary_text` 在 exclude 时加「（不含复测）」（默认文案不变）。
+- `netops/cli.py`：`trend --exclude-retests`（store_true）；`--days`/help 文本更新；JSON 输出同样带过滤结果。
+- GUI 历史页：`var_hist_trend_days` Combobox（7/14/30/90，默认 7）+ `var_hist_trend_exclude_retests` Checkbutton（默认 False），trace 触发 `_refresh_trend_label()`；后者读取两 var，非法天数回落 7、clamp 1..90。无新增方法（EXPECTED_METHODS 仍 112）；`gui_split_baseline.json` 只更新 `_build_history` / `_refresh_trend_label` 两个哈希；pages_history.py 495 行。
+- 测试：`test_trend.py` 50（+5：ExcludeRetestsTests×4 + TrendCliTests×1）；`test_gui_headless.py` 60（+1：`test_history_trend_controls_days_and_exclude_retests`）。
+
+### 26.3 定时巡检脚本随包（pkg-scheduler，task-4）
+- `build_dist.ps1` [3/5] 之后新增：建 `dist\NetOps\scripts\`，**只**复制 3 个脚本（`netops_scheduled_check.ps1`、`register_netops_scheduled_task.ps1`、`unregister_netops_scheduled_task.ps1`，不是 scripts\ 全量）；`packaging\SCHEDULING.md` → `dist\NetOps\SCHEDULING.md`；缺失用 Test-Path 保护 + Write-Warning。
+- 安装器 `NetOps.iss` 递归包含 `dist\NetOps\*`，所以 zip 与安装器都带这 4 个文件；脚本在 `<app>\scripts\` 时 `$PSScriptRoot` 父目录 = `<app>` → 自动命中 `<baseRoot>\NetOpsCLI.exe`（已用假 CLI 的 `-DryRun` 验证）。
+- `packaging/SCHEDULING.md` 更新：v0.2.1+ 适用范围、发行包说明（绿色版 dist\NetOps\scripts\ 与 dist\NetOps\SCHEDULING.md；安装版 %LOCALAPPDATA%\Programs\NetOps\...）、路径、§8.5、§10；删除“未内置/未随包”旧说法。
+- 测试 +7：`test_engineering_assets.py` 33（+4 ScheduledPackagingAssetTests）、`test_scheduled_tasks.py` 36（+2，含 packaged scripts layout 的 DryRun 自动发现 NetOpsCLI.exe）、`test_installer_assets.py` 16（+1 安装器 payload 含 4 个新文件且不在 excludes）。
+- 文档同步：README / netops README / 使用说明 §十 / ARCHITECTURE。
+
+### 26.4 其他
+- 新增 `CODE_OF_CONDUCT.md`（Contributor Covenant 2.1；举报渠道用 GitHub Security Advisories / @guoyu901010）；README 文档索引 + CONTRIBUTING 链接；CONTRIBUTING 的依赖版本同步 coverage 7.18.0 / PyYAML 6.0.5。
+- CHANGELOG：新增 `[0.2.1] - 2026-12-22`（并入上轮 [Unreleased] 全部内容 + 本轮）；`[Unreleased]` 重置为空；比较链接切到 v0.2.1。
+- README：最新 release 指向 v0.2.1 并列出资产哈希；`NetOps-v0.2.1-win64.zip` 构建示例；netops README 测试数 877 / coverage 81.11%。
+- 人工注意：`git diff --cached --check` 对 CODE_OF_CONDUCT.md 报 “new blank line at EOF”（无害，未挡提交）。
+
+### 26.5 仍待 / 后续
+- 真机联调未做；SignPath 暂缓未提交；公开受信签名未做；无自动更新。
+- 大功能未做：逐帧查看器、TCP 重组/TLS 解密、SNMPv3、Web UI、真实鼠标级 GUI 验收。
+- 1 个 Pillow advisory（无 fix，构建期依赖，不在发行包）。v0.1.0 / v0.2.0 release 保留。
+
+### 26.6 文档最终提交
+- 代码/发布 commit `741e621` → CI run 50960874628 success；tag `v0.2.1` → 50961503554 success；本文档与 NEXT_SESSION 更新提交在其后（只含文档）。最新 main SHA 以 `git log -1` 为准。

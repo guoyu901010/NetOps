@@ -155,6 +155,7 @@
 - **托管 CI 结果**：0.2.0 候选 commit `321ab6c` → [run 50813310134](https://github.com/guoyu901010/NetOps/actions/runs/50813310134) **success**：`Tests and coverage`（855 OK skipped=4、coverage 80%）+ `Build and installer`（Inno 6.7.3、855 OK、zip/Setup 校验、21 项安装器/签名/工程测试 OK、artifact 上传成功）。托管踩坑与修复见 `HANDOVER.md` §23.10；`v0.1.0` 旧 tag 已重新清洗并修复（d7fe669）。
 - **v0.2.0 发布 CI（2026-12-22）**：发布 commit `fcc7979` → [run 50939861762](https://github.com/guoyu901010/NetOps/actions/runs/50939861762) **success**；tag `v0.2.0` → [run 50940367195](https://github.com/guoyu901010/NetOps/actions/runs/50940367195) **success**；合并 Dependabot PR #5 后 main `3e4f6e5` → [run 50941917558](https://github.com/guoyu901010/NetOps/actions/runs/50941917558) **success**。v0.2.0 pre-release（自签 dev cert）与资产：<https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0>；release 细节见 `HANDOVER.md` §24。
 - **本轮改进 CI（2026-12-22，commit `5962c65`）**：[run 50952407070](https://github.com/guoyu901010/NetOps/actions/runs/50952407070) **success**（test `Ran 864 — OK (skipped=4)`、`TOTAL 11846 2251 81%`；build Pillow 13.0.0 + 21 项资产测试 OK）。
+- **v0.2.1 发布 CI（2026-12-22）**：发布 commit `741e621` → [run 50960874628](https://github.com/guoyu901010/NetOps/actions/runs/50960874628) **success**；tag `v0.2.1` → [run 50961503554](https://github.com/guoyu901010/NetOps/actions/runs/50961503554) **success**（test `Ran 877 — OK (skipped=4)`、`TOTAL 11871 2251 81%`；build 22 项资产测试 OK）。v0.2.1 pre-release（自签 dev cert）与资产：<https://github.com/guoyu901010/NetOps/releases/tag/v0.2.1>。
 
 ## 打包发布 / 安装 / 签名
 
