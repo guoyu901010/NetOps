@@ -11,25 +11,25 @@ existing imports and ``mock.patch("netops.gui.app...")`` targets keep working.
 """
 from __future__ import annotations
 
-import inspect
+import inspect  # noqa: F401  (legacy facade re-exports; see test_gui_split)
 import json
-import os
+import os  # noqa: F401
 import queue
-import shutil
-import sys
+import shutil  # noqa: F401
+import sys  # noqa: F401
 import threading
 import time
 import traceback
 from pathlib import Path
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk  # noqa: F401
 
 from .. import __version__
 from ..audit import append_audit, new_incident_id, now_iso, write_incident
-from ..config import PACKAGE_DIR, WORKSPACE, load_config, resolve_path
-from . import presenters
-from .presenters import CONF_ZH, SEV_ZH, fmt_conf as _fmt_conf
+from ..config import PACKAGE_DIR, WORKSPACE, load_config, resolve_path  # noqa: F401
+from . import presenters  # noqa: F401
+from .presenters import CONF_ZH, SEV_ZH, fmt_conf as _fmt_conf  # noqa: F401
 from .widgets import (  # noqa: F401  (re-exported for backwards compatibility)
     ACCENT, ACCENT_HOVER, BG, BORDER, CARD, DANGER, FG, FONT, FONT_B, FONT_BIG,
     FONT_H, FONT_MONO, FONT_T, INFO, INFO_HOVER, MUTED, PANEL, SOFT, WARN,

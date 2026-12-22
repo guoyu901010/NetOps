@@ -3,7 +3,8 @@
 [run]
 source = netops
 omit = netops/tests/*
-branch = False
+# Measure branch coverage alongside statement coverage for the CI gate.
+branch = True
 
 [report]
 omit = netops/tests/*

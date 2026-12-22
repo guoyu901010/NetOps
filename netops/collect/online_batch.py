@@ -13,6 +13,17 @@ the call returns without joining still-running collector threads. The pool
 uses daemon threads for that reason, so a stuck socket/SSH call cannot keep
 the CLI process alive after the results have been printed.
 
+``per_device_timeout_s`` adds an independent wall-clock budget for *each*
+device, counted from the moment the batch submits its tasks (queueing time is
+included). A device that misses its own budget becomes an ``ok=False`` /
+采集失败 placeholder with ``timed_out=True`` and ``timeout_scope="per_device"``;
+healthy devices in the same batch are unaffected. It coexists with the whole
+batch ``hard_timeout_s``: whichever deadline comes first decides how an
+unfinished device is reported (``timeout_scope="batch"`` for the overall
+budget, ``"per_device"`` for the per-device budget). As with the batch budget
+the collector threads cannot be killed; they are daemon threads and their
+late results are ignored.
+
 ``cancel_event`` (a ``threading.Event``-like object with ``is_set()``, or a
 zero-argument callable) and ``cancel_cb`` are polled before a device starts
 and after every completed device; devices that never finish are reported as
@@ -41,12 +52,16 @@ from ..device import analysis as dev_analysis
 SCHEMA = "netops.online-batch.v1"
 FAILED_DIAGNOSIS = "采集失败"
 DEFAULT_INVENTORY = "netops/inventory.json"
-_SNMP_HINTS = {"snmp", "snmpv1", "snmpv2c"}
+_SNMP_HINTS = {"snmp", "snmpv1", "snmpv2c", "snmpv3"}
 _POLL_INTERVAL = 0.1
 
 
 class BatchTimeoutError(Exception):
     """Placeholder failure for a device that did not finish inside the batch budget."""
+
+
+class DeviceTimeoutError(BatchTimeoutError):
+    """Placeholder failure for a device that did not finish inside its own budget."""
 
 
 class BatchCancelledError(Exception):
@@ -264,6 +279,11 @@ def _collector_hint(device_conf: dict[str, Any]) -> str:
         return "ssh"
     if device_conf.get("snmp") is True:
         return "snmp"
+    if str(device_conf.get("snmp_version") or "").strip().lower() in {"3", "v3", "snmpv3"}:
+        return "snmp"
+    if any(device_conf.get(k) not in (None, "") for k in
+           ("snmp_v3_user", "snmp_v3_auth_protocol", "snmp_v3_priv_protocol")):
+        return "snmp"
     if device_conf.get("snmp_community") and not device_conf.get("user"):
         return "snmp"
     return "ssh"
@@ -336,6 +356,22 @@ def _timed_out_item(device_conf: dict[str, Any], hard_timeout_s: float) -> dict[
         BatchTimeoutError(f"批次硬超时（{budget} 秒），设备未在时限内完成采集"),
     )
     item["timed_out"] = True
+    item["timeout_scope"] = "batch"
+    return item
+
+
+def _per_device_timed_out_item(device_conf: dict[str, Any],
+                               per_device_timeout_s: float) -> dict[str, Any]:
+    """Failure placeholder for a device that exceeded its own wall-clock budget."""
+    budget = f"{per_device_timeout_s:g}"
+    item = _failure_item(
+        device_conf,
+        DeviceTimeoutError(
+            f"单设备超时（{budget} 秒，per-device timeout），设备未在时限内完成采集"
+        ),
+    )
+    item["timed_out"] = True
+    item["timeout_scope"] = "per_device"
     return item
 
 
@@ -349,6 +385,19 @@ def _coerce_hard_timeout(value: Any) -> float | None:
         raise ValueError(f"hard_timeout_s 必须是大于 0 的秒数：{value!r}") from None
     if not math.isfinite(seconds) or seconds <= 0:
         raise ValueError("hard_timeout_s 必须是大于 0 的有限秒数")
+    return seconds
+
+
+def _coerce_per_device_timeout(value: Any) -> float | None:
+    """Validate the optional per-device wall-clock budget (seconds, finite, > 0)."""
+    if value is None:
+        return None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"per_device_timeout_s 必须是大于 0 的秒数：{value!r}") from None
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("per_device_timeout_s 必须是大于 0 的有限秒数")
     return seconds
 
 
@@ -446,6 +495,7 @@ def collect_online_many(devices: Iterable[dict[str, Any]] | None,
                         workers: int = 4,
                         timeout_s: float | None = None,
                         hard_timeout_s: float | None = None,
+                        per_device_timeout_s: float | None = None,
                         cancel_event: Any = None,
                         cancel_cb: Any = None,
                         progress_cb: Any = None,
@@ -471,10 +521,21 @@ def collect_online_many(devices: Iterable[dict[str, Any]] | None,
     with ``cancelled=True``. ``progress_cb(done, total, item)`` receives
     ``(0, total, None)`` first and then one call per finalized device (including
     timeout/cancel placeholders). The top-level result also exposes
-    ``hard_timeout_s``, ``cancelled`` and ``timed_out`` counts; cancelled and
-    timed-out devices count as ``failed`` in ``summary``.
+    ``hard_timeout_s``, ``per_device_timeout_s``, ``cancelled`` and
+    ``timed_out`` counts (plus the ``hard_timed_out`` / ``per_device_timed_out``
+    breakdown); cancelled and timed-out devices count as ``failed`` in
+    ``summary``.
+
+    ``per_device_timeout_s`` is an optional wall-clock budget per device
+    (seconds, > 0), counted from task submission. Devices that miss their own
+    deadline become 采集失败 placeholders with ``timed_out=True`` and
+    ``timeout_scope="per_device"``; finished devices are unaffected. When both
+    budgets are given, whichever deadline comes first decides the placeholder
+    for an unfinished device (the overall budget yields
+    ``timeout_scope="batch"``).
     """
     hard_timeout = _coerce_hard_timeout(hard_timeout_s)
+    per_device_timeout = _coerce_per_device_timeout(per_device_timeout_s)
     base_cfg: dict[str, Any] = cfg if isinstance(cfg, dict) else load_config()
     normalized = _normalize_devices(devices)
     total_devices = len(normalized)
@@ -507,6 +568,25 @@ def collect_online_many(devices: Iterable[dict[str, Any]] | None,
         processed = 0
         started = time.monotonic()
         deadline = (started + hard_timeout) if hard_timeout is not None else None
+        device_deadlines = (
+            [started + per_device_timeout] * total_devices
+            if per_device_timeout is not None else None
+        )
+
+        def _store(idx: int, item: dict[str, Any]) -> None:
+            nonlocal processed
+            results[idx] = item
+            processed += 1
+            _emit_progress(progress_cb, processed, total_devices, item)
+
+        def _result_for(idx: int, fut: Any) -> dict[str, Any]:
+            try:
+                return fut.result()
+            except CancelledError:
+                return _cancelled_item(normalized[idx])
+            except Exception as exc:  # noqa: BLE001 - defensive: _run_one isolates
+                return _failure_item(normalized[idx], exc)
+
         try:
             futures = [
                 pool.submit(
@@ -522,13 +602,67 @@ def collect_online_many(devices: Iterable[dict[str, Any]] | None,
                 if cancel_check():
                     stop_reason = "cancelled"
                     break
-                wait_timeout = _POLL_INTERVAL
-                if deadline is not None:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        stop_reason = "timeout"
+                now = time.monotonic()
+                hard_overdue = deadline is not None and now >= deadline
+                device_overdue: list[Any] = []
+                if device_deadlines is not None:
+                    device_overdue = [
+                        fut for fut in pending
+                        if now >= device_deadlines[index_of[fut]]
+                    ]
+                if hard_overdue and deadline is not None:
+                    # Devices whose own deadline was earlier than the batch
+                    # deadline are still reported as per-device timeouts, even
+                    # if scheduling jitter meant we only noticed both at once.
+                    if device_deadlines is not None:
+                        earlier = [
+                            fut for fut in pending
+                            if device_deadlines[index_of[fut]] < deadline
+                        ]
+                        for fut in sorted(earlier, key=index_of.__getitem__):
+                            idx = index_of[fut]
+                            if fut.done():
+                                # The worker finished right at the boundary:
+                                # prefer its real result over a placeholder.
+                                _store(idx, _result_for(idx, fut))
+                                pending.discard(fut)
+                                continue
+                            _store(idx, _per_device_timed_out_item(
+                                normalized[idx], per_device_timeout))
+                            pending.discard(fut)
+                            try:
+                                fut.cancel()
+                            except Exception:  # noqa: BLE001
+                                pass
+                    stop_reason = "timeout"
+                    break
+                if device_overdue:
+                    # Per-device budgets came first: turn just these devices
+                    # into placeholders and keep waiting for the rest.
+                    for fut in sorted(device_overdue, key=index_of.__getitem__):
+                        idx = index_of[fut]
+                        if fut.done():
+                            # Completed at the deadline: keep the real result.
+                            _store(idx, _result_for(idx, fut))
+                            pending.discard(fut)
+                            continue
+                        _store(idx, _per_device_timed_out_item(
+                            normalized[idx], per_device_timeout))
+                        pending.discard(fut)
+                        try:
+                            fut.cancel()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    if not pending:
                         break
-                    wait_timeout = min(wait_timeout, remaining)
+                    continue
+                wait_timeout = _POLL_INTERVAL
+                now = time.monotonic()
+                if deadline is not None:
+                    wait_timeout = min(wait_timeout, max(0.0, deadline - now))
+                if device_deadlines is not None:
+                    earliest = min(device_deadlines[index_of[fut]] for fut in pending)
+                    wait_timeout = min(wait_timeout, max(0.0, earliest - now))
                 done, pending = wait(
                     pending, timeout=wait_timeout, return_when=FIRST_COMPLETED,
                 )
@@ -536,15 +670,7 @@ def collect_online_many(devices: Iterable[dict[str, Any]] | None,
                     continue
                 for fut in sorted(done, key=index_of.__getitem__):
                     idx = index_of[fut]
-                    try:
-                        item = fut.result()
-                    except CancelledError:
-                        item = _cancelled_item(normalized[idx])
-                    except Exception as exc:  # noqa: BLE001 - defensive: _run_one isolates
-                        item = _failure_item(normalized[idx], exc)
-                    results[idx] = item
-                    processed += 1
-                    _emit_progress(progress_cb, processed, total_devices, item)
+                    _store(idx, _result_for(idx, fut))
                     if cancel_check():  # check after each completed device
                         stop_reason = "cancelled"
                 # Loop top re-checks cancellation and the batch deadline.
@@ -578,6 +704,7 @@ def collect_online_many(devices: Iterable[dict[str, Any]] | None,
     by_diagnosis: dict[str, int] = {}
     ok = failed = healthy = 0
     cancelled_count = timed_out_count = 0
+    hard_timed_out_count = per_device_timed_out_count = 0
     for item in items:
         if item.get("ok"):
             ok += 1
@@ -587,6 +714,11 @@ def collect_online_many(devices: Iterable[dict[str, Any]] | None,
             cancelled_count += 1
         if item.get("timed_out"):
             timed_out_count += 1
+            scope = item.get("timeout_scope")
+            if scope == "per_device":
+                per_device_timed_out_count += 1
+            elif scope == "batch":
+                hard_timed_out_count += 1
         diag = item.get("diagnosis")
         key = str(diag) if diag not in (None, "") else "未知"
         by_diagnosis[key] = by_diagnosis.get(key, 0) + 1
@@ -598,8 +730,11 @@ def collect_online_many(devices: Iterable[dict[str, Any]] | None,
         "ts": _audit.now_iso(),
         "inventory": "",
         "hard_timeout_s": hard_timeout,
+        "per_device_timeout_s": per_device_timeout,
         "cancelled": cancelled_count,
         "timed_out": timed_out_count,
+        "hard_timed_out": hard_timed_out_count,
+        "per_device_timed_out": per_device_timed_out_count,
         "summary": {
             "total": total,
             "ok": ok,
@@ -617,6 +752,8 @@ def analyze_inventory(cfg: dict[str, Any] | None,
                       workers: int = 4,
                       timeout_s: float | None = None,
                       hard_timeout_s: float | None = None,
+                      per_device_timeout_s: float | None = None,
+                      snmp_overrides: dict[str, Any] | None = None,
                       cancel_event: Any = None,
                       cancel_cb: Any = None,
                       progress_cb: Any = None,
@@ -627,15 +764,26 @@ def analyze_inventory(cfg: dict[str, Any] | None,
 
     The returned dict is a ``netops.online-batch.v1`` result whose
     ``inventory`` field is the resolved inventory path string. No incidents or
-    audit records are written.
+    audit records are written. ``per_device_timeout_s`` is validated and
+    forwarded to :func:`collect_online_many`. ``snmp_overrides`` (e.g. from
+    CLI flags such as --snmp-version/--snmp-bulk-size) is merged over every
+    normal device entry before collection (inventory fields lose to these
+    explicit CLI overrides).
     """
     hard_timeout = _coerce_hard_timeout(hard_timeout_s)
+    per_device_timeout = _coerce_per_device_timeout(per_device_timeout_s)
     base_cfg: dict[str, Any] = cfg if isinstance(cfg, dict) else load_config()
     path = _resolve_inventory_path(base_cfg, inventory_path)
     devices = load_inventory(base_cfg, path)
+    if snmp_overrides:
+        devices = [
+            ({**dev, **snmp_overrides} if isinstance(dev, dict) and not dev.get("__invalid_entry__") else dev)
+            for dev in devices
+        ]
     res = collect_online_many(
         devices, base_cfg, workers=workers, timeout_s=timeout_s,
-        hard_timeout_s=hard_timeout, cancel_event=cancel_event,
+        hard_timeout_s=hard_timeout, per_device_timeout_s=per_device_timeout,
+        cancel_event=cancel_event,
         cancel_cb=cancel_cb, progress_cb=progress_cb,
         collect_fn=collect_fn, decide_fn=decide_fn, table_path=table_path,
     )
@@ -649,5 +797,6 @@ __all__ = [
     "collect_online_many",
     "analyze_inventory",
     "BatchTimeoutError",
+    "DeviceTimeoutError",
     "BatchCancelledError",
 ]

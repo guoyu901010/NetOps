@@ -195,13 +195,13 @@ def build_trend(
         for incident in _iter_incidents(inc_dir):
             if exclude_retests and incident.get("trigger") == "retest":
                 continue
-            day = _incident_local_date(incident.get("ts"))
-            if day is None:
+            incident_day = _incident_local_date(incident.get("ts"))
+            if incident_day is None:
                 continue
-            if start <= day <= end:
+            if start <= incident_day <= end:
                 diagnosis = _diagnosis_of(incident)
                 is_normal = diagnosis == NORMAL_DIAGNOSIS
-                row = buckets[day.isoformat()]
+                row = buckets[incident_day.isoformat()]
                 row["total"] += 1
                 current["total"] += 1
                 if is_normal:
@@ -211,7 +211,7 @@ def build_trend(
                     row["abnormal"] += 1
                     current["abnormal"] += 1
                 diagnosis_counts[diagnosis] = diagnosis_counts.get(diagnosis, 0) + 1
-            elif prev_start <= day <= prev_end:
+            elif prev_start <= incident_day <= prev_end:
                 diagnosis = _diagnosis_of(incident)
                 previous["total"] += 1
                 if diagnosis == NORMAL_DIAGNOSIS:

@@ -828,3 +828,74 @@ NetOps/
 
 ### 26.6 文档最终提交
 - 代码/发布 commit `741e621` → CI run 50960874628 success；tag `v0.2.1` → 50961503554 success；本文档与 NEXT_SESSION 更新提交在其后（只含文档）。最新 main SHA 以 `git log -1` 为准。
+
+---
+
+## 27. 2026-12-22 晚：v0.3.0 pre-release（"除真机外一次性都做完"）
+
+用户问「除了真机联调 软件还有要优化的点吗」→ lead 列出剩余优化项 → 用户说「一次性都做完」。
+Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pro`(task-7)、`ops-cli`(task-8)、`eng-gate`(task-9)；lead 集成/接线/文档/构建发布。
+
+### 27.1 结果总览
+- 版本 `0.2.1` → **0.3.0**（`netops/__init__.py`、`NetOps.iss` 默认、`build_cli.ps1` fallback、`delivery.py` fallback）。
+- 测试 **1104 tests / 46 files**（877 → 1104，+227；+11 个测试文件）；本地 `Ran 1104 tests — OK`。
+- 覆盖率：line **82.84%**（12474/15058）、branch **77.75%**（4163/5354）、combined **81.51%**（16637/20412）≥ fail_under 75；`.coveragerc` 已 `branch=True`。
+- `ruff check .`（E9/F，pyproject.toml）通过；`mypy`（config.py、device/names.py、trend.py）通过；SBOM CycloneDX 1.5 `artifacts/sbom.cdx.json`（本地 23 components；CI dev 约 10）。
+- 构建（从 release commit 构建）与 v0.3.0 Release 见 §27.7；旧 0.2.1 dist 已移到 `%TEMP%\netops-dist-0.2.1-backup`。
+- **SignPath 仍暂缓未提交**；README 新增 "Code signing policy" 节（SignPath 条款所需措辞、维护者/审批人=@guoyu901010、签名范围、隐私声明），为未来申请做准备。
+- 未删旧 release（v0.1.0/v0.2.0/v0.2.1 保留）；`release.yml` workflow_dispatch 完整发布链未实跑；真机联调未做。
+
+### 27.2 task-5 `inv-gui`：GUI 设备清单编辑器 + 连通性探测
+- 新 `netops/collect/probe.py`：`probe_device(device_conf, cfg=None, timeout=None)` → `{ok, kind, detail, elapsed_ms}`。SSH 用 `_ssh_exe/_ssh_base_args` 跑一次 `ssh ... exit`；SNMP 单次 GET sysDescr.0（v1/v2c/v3，用 `snmp_get(v3=...)`）；不落盘/不写日志/不建 incident。
+- 新 `netops/gui/inventory_dialog.py`（908 行）：`InventoryDialog` 增删改设备（name/vendor/host/port/protocol/user/key/掩码 snmp_community/snmp_port）、key 浏览、保存校验、未知字段保留、损坏 JSON 不覆盖；后台线程探测 + `queue`+`after` 轮询；`normalize_device_entry` 等纯函数。设备页新增「设备清单…」按钮 + `DeviceMixin._open_inventory_dialog`。
+- 测试：`test_probe.py` 26 项（后由 lead 改为 v3 支持 +1 并更新断言）、`test_inventory_dialog.py` 20 项；`test_gui_headless` 62 项通过。
+
+### 27.3 task-6 `snmp-pro`：SNMPv3/USM + GETBULK + L2 + 部分失败语义 + IPv6 主机名
+- 新 `netops/collect/snmp_v3.py`（~1280 行）：SNMPv3/USM；noAuthNoPriv/authNoPriv/authPriv；auth md5/sha/sha1/sha224/sha256/sha384/sha512；priv AES-CFB 128/192/256（cryptography）；引擎发现/时间窗重同步/msgID/flags/HMAC 验签/REPORT 映射。DES/3DES 未实现（清晰中文报错）。**注意：MD5/SHA1/SHA224 + AES192/256 的密钥扩展是非标准 H(Kul) 链式，互通请用 SHA256+。**
+- 新 `netops/collect/snmp_l2.py`（~270 行）：BRIDGE-MIB/Q-BRIDGE-MIB → interfaces `pvid`/`allow_pass`/`stp` + 顶层 `vlans`/`vlan_details`/`stp.disabled_ports`，失败只进 warnings；link_type 不猜。
+- `snmp.py`：GETBULK 自适应减半（16→8→4→2→1；10→5→2→1）并续走，1 仍失败回退 GETNEXT；空 varbind 同样回退；部分列失败 → `snmp["warnings"]`+顶层 warnings（不进 errors）；只有完全无接口数据才 errors；hostname getaddrinfo AAAA→A。
+- 测试：`test_snmp.py` 132（原 109；+23 净）、`test_snmp_v3.py` 44；`test_online_batch` 55、`test_decide` 11 原样过。
+- lead 后续接线：`snmp._wire_version(..., allow_v3=True)` 后 probe 支持 v3（旧「v3 不支持」断言已改）；`online_batch._collector_hint` 加 snmpv3/`snmp_version:3`/`snmp_v3_*` 检测（无 community 也可路由 SNMP）；`online_batch.analyze_inventory(..., snmp_overrides=)`；CLI 加 11 个 SNMP 覆盖参数；新 `test_cli_snmp_flags.py`。
+
+### 27.4 task-7 `pcap-pro`：帧列表 + TCP 流重组 + TLS 握手元数据
+- 新 `netops/pcap/streams.py`（629 行）：帧记录/摘要、safe_preview、TCP 重组（32-bit 序号回绕、区间合并、重传/乱序/缺口统计、HTTP 首行）、TLS ClientHello/ServerHello 元数据解析。
+- `analyzer.py` 两引擎接入：`conversations[].frames`（MAX_CONV_FRAMES=100，`frames_total`/`frames_truncated`）、TCP 会话 `stream`；顶层 `tcp_streams`（MAX_TCP_STREAMS=20：`segments`/`bytes`/`retransmissions`/`out_of_order`/`gaps`/`first_payload`/`http_request`）；`tls.client_versions`/`server_versions`/`cipher_suites`；schema 新增可选字段。**不做 TLS 解密**（无密钥不可解密；只解析明文握手）。
+- 测试：test_pcap_analyzer 62、test_pcap_raw 11（新）、test_pcap_schema 2（新）、test_pcap_perf/metrics 原样；两引擎 parity 测试通过；lead 新增 `test_pcap_frames_presenter.py` 5 项。
+- lead 集成：`presenters.conv_detail_text` 末尾追加 `conv_stream_text` + `conv_frames_text`（帧列表/ TCP 流摘要）；`pages_pcap._build_pcap` 提示文案更新（基线哈希已刷新）。
+
+### 27.5 task-8 `ops-cli`：单设备超时、选设备、update、webui
+- `online_batch.py`：`per_device_timeout_s`（collect_online_many + analyze_inventory），`DeviceTimeoutError`，结果 `per_device_timeout_s`/`hard_timed_out`/`per_device_timed_out`，item `timeout_scope`；CLI `online-batch --device-timeout`（别名 --per-device-timeout）。
+- CLI `collect --device-index N` / `--device-name NAME`（1-based；name/host 精确；also --snmp）；用 `load_inventory` 支持 devices 包装/单对象/数组。
+- 新 `netops/update.py`：`check_update()` / `download_update()`（GitHub API、版本比较、SHA256SUMS/asset digest 校验、原子写、basename 安全）；CLI `update [--check] [--download DIR] [--json] [--timeout]`。不执行安装器。
+- 新 `netops/webui.py`：只读本机 Web 控制台（ThreadingHTTPServer）`/`、`/api/trend`、`/api/incidents`、`/healthz`；GET/HEAD、HTML 转义、默认 127.0.0.1；CLI `web [--host] [--port] [--days]`。
+- 测试（新文件）：test_online_batch_timeout 12、test_collect_device_select 13、test_update 28、test_webui 17；test_cli_entry/test_online_batch/test_ops_integration 原样过。
+
+### 27.6 task-9 `eng-gate`：工程门禁 + SBOM
+- 新 `pyproject.toml`：ruff（line-length 140，select E9/F）＋ mypy（ignore_missing_imports；files=config.py、device/names.py、trend.py）。ruff 清掉若干未用 import（app.py/onboarding.py 加了 `# noqa: F401`；h3c_comware 删除未用 import；trend 把 day→incident_day 修 mypy）。
+- `.coveragerc`: branch=True；`scripts/coverage.ps1` 保持 fail_under 75（combined line+branch）；`scripts/ci.ps1` 加 ruff/mypy/SBOM 步骤；ci.yml 加 ruff/mypy 与 SBOM upload。
+- 新 `scripts/make_sbom.py`（CycloneDX 1.5；importlib.metadata；root=NetOps@__version__）；`requirements-dev.txt` 加 ruff==0.17.5、mypy==1.20.2。
+- test_engineering_assets 33→41 项。
+
+### 27.7 Lead 集成 / 构建 / 发布
+- GUI：`pages_device` 加「单设备超时（秒）」输入（`_online_device_timeout_value`）并传 `per_device_timeout_s`；结果文案区分 `硬超时`/`单设备超时`；`presenters._batch_timeout_state` 按 `timeout_scope` 显示「单设备超时」。
+- GUI：`pages_settings` 加「软件更新」区 +「检查更新…」按钮 `_check_update`（后台 `_run_bg`；askyesno 打开 Release 页；不安装）。
+- `test_gui_split.py`：EXPECTED_METHODS 112→115（新增 `_open_inventory_dialog`、`_online_device_timeout_value`、`_check_update`），`gui_split_baseline.json` 按新哈希刷新（_build_device/_run_online_batch/_set_online_controls/_build_pcap/_build_settings 等）。
+- 新测试：`test_cli_snmp_flags.py`（5 项：collect 覆盖、无 flag 不变、online-batch 转发、analyze_inventory 合并、v3 hint）；`test_pcap_frames_presenter.py`（5）；`test_gui_headless` +2（per-device timeout 输入/转发 + 设置页检查更新按钮）。
+- docs：README（能力/测试数/覆盖率/Code signing policy/CI 行/资产）；netops README（命令表/配置/测试）；ARCHITECTURE；使用说明；CHANGELOG `[0.3.0] - 2026-12-22`；本 §27；NEXT_SESSION。
+- 构建：先 `Move-Item dist $env:TEMP\netops-dist-0.2.1-backup` → `pwsh -File build_dist.ps1`；结果：__BUILD_RESULTS__
+- 托管 CI：main `__MAIN_SHA__` → run __MAIN_RUN__ success；tag `v0.3.0` → run __TAG_RUN__ success（test job `Ran 1104 — OK (skipped=4)`、`TOTAL ...`；build 资产测试）。
+- Release：id `__RELEASE_ID__` — <https://github.com/guoyu901010/NetOps/releases/tag/v0.3.0>（pre-release，自签 dev cert）；资产 4 个，API digest 与本地一致。
+- 旧 dist 备份保留；v0.2.1 等旧 release 未动。
+
+### 27.8 仍待 / 明确未做（别误称已完成）
+- **真机联调**未做（用户始终说放最后）：SSH/SNMP/SNMPv3/Q-BRIDGE 全部 mock/合成 agent 测试；未验证真实设备差异。
+- **TLS 解密**未做（无 session key 不可能）；只做了 TLS 握手元数据（SNI/版本/密码套件）。TCP 重组仅传输层（无应用层 body，除 HTTP 请求行）。
+- **SNMPv3 DES/3DES** 未实现（AES 可用）；MD5/SHA1/SHA224 + AES192/256 密钥扩展非标准；Q-BRIDGE 仅 best-effort（link_type 不推断；allow_pass=静态 egress 非 CLI trunk allow-pass）；SNMPv3 仍依赖 inventory/CLI 字段（GUI 设备清单编辑器只暴露 community/port，未暴露 v3 高级项）。
+- **按进程实时网络吞吐**未做（Windows 无标准接口/需 ETW；本轮做了 Web 控制台，非管理式）。Web 控制台只读、仅本机、无认证（loopback）。
+- 自动更新只做「检查 + 下载 + SHA-256 校验」，不自动安装/替换文件；不自动重启。
+- SignPath 暂缓（README policy 已加）；公开受信签名未做；旧 v0.1.0/v0.2.0 资产未清；`release.yml` workflow_dispatch 发布链未实跑；安装器 silent install/uninstall 冒烟本轮已通过（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /NOICONS /DIR=<临时>` rc=0，含 scripts/ + SCHEDULING.md；安装后 selftest 8/8；`unins000.exe /VERYSILENT` rc=0 后目录清除）。
+- 1 个 Pillow advisory 无 fix（构建期）；Dependabot 仍 1；`test_gui_split` / `gui_split_baseline` 已同步 115 方法。
+- 真实鼠标级 GUI 验收仍未做（Tk+CUA 限制）；per-device/hard 超时线程不能强杀（daemon 弃置）；errors 只在无任何接口数据时出现。
+
+### 27.9 文档最终提交
+- 代码/发布 commit `__MAIN_SHA__` → CI run __MAIN_RUN__；tag v0.3.0 → run __TAG_RUN__；其后 docs-only commit（HANDOVER §27/NEXT_SESSION/README CI 行/CHANGELOG 链接）→ 再等 CI 绿。最新 main SHA 以 `git log -1` 为准。

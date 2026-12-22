@@ -11,11 +11,12 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 
 - **一键体检**：网卡、网关、DNS、系统代理、HTTPS/TCP 连通性；给出诊断、置信度、判断依据、处理建议。
 - **设备配置分析**：华为 VRP、H3C Comware、思科 IOS/XE、锐捷 RGOS、中兴 ZXROS、Juniper Junos 离线解析；规划基线漂移（含仅基线 / 仅现网的单侧接口差异）；8 类合规检查（仅建议，不下发）。
-- **在线只读采集**：SSH（单会话、`display/show`，默认持久 `known_hosts` + `accept-new` 主机密钥校验）与 SNMP v1/v2c（GET/GETNEXT/GETBULK，自实现 BER，无第三方依赖；**community 必须显式配置**，无默认 `public`；IPv6 字面量；SNMPv3/USM 暂不支持并明确报错）；多设备批量并发，整批硬超时/取消/进度，GUI 并发 1..16 与整批硬超时可调。
-- **抓包深挖**：实时抓包（需另装 Npcap）或分析 pcap/pcapng；DNS/TCP 耗时、慢流 Top、TLS 握手失败原因、专家帧锚点；大文件自动走纯 Python raw 快速路径；慢阈值/raw 阈值可经配置、CLI、GUI 或 API 调整。
+- **在线只读采集**：SSH（单会话、`display/show`，默认持久 `known_hosts` + `accept-new` 主机密钥校验）与 SNMP v1/v2c/**v3（USM：noAuthNoPriv / authNoPriv / authPriv；MD5/SHA-1/SHA-2 + AES-128/192/256，DES 暂不支持）**（GET/GETNEXT/GETBULK，自实现 BER；GETBULK tooBig 自适应缩小/回退 GETNEXT；**community 必须显式配置**，无默认 `public`；IPv6 字面量与主机名 AAAA 解析；Q-BRIDGE/BRIDGE-MIB 的 PVID/静态 egress/STP 状态 best-effort；部分列失败只记 warnings 不降级诊断）；多设备批量并发，整批硬超时 + **单设备超时**、取消/进度、GUI 并发 1..16；GUI「设备清单…」编辑器（写 `inventory.json`）与 SSH/SNMP **连通性测试**。
+- **抓包深挖**：实时抓包（需另装 Npcap）或分析 pcap/pcapng；DNS/TCP 耗时、慢流 Top、TLS 握手失败原因与握手元数据（SNI / 版本 / 密码套件；**不做 TLS 解密**）、专家帧锚点；**会话帧列表**（每会话前 100 帧）与 **TCP 流重组**（乱序/重传/缺口/首段负载/HTTP 请求行）；大文件自动走纯 Python raw 快速路径；慢阈值/raw 阈值可经配置、CLI、GUI 或 API 调整。
 - **修复闭环**：一键复测、撤销上次执行（`rollback`）、诊断包 ZIP（导出自动脱敏；pcap 附件原样，分享前请核对）、执行时间线。
 - **无人值守巡检**：Windows 任务计划脚本（`scripts/netops_scheduled_check.ps1` + 注册/注销脚本），无 GUI 也能做端点头检、可选 `online-batch` + `trend`，写 `netops/logs/scheduled/`；脚本与 `SCHEDULING.md` 随 zip/安装器分发（程序目录 `scripts` 子目录 + `SCHEDULING.md`），详见 [`packaging/SCHEDULING.md`](packaging/SCHEDULING.md)。
 - **交付体验**：Inno Setup 安装器、首次使用向导、Npcap 检测与官方下载引导、系统托盘、`NetOps.exe --selftest` 自检、`NetOpsCLI.exe` 命令行；安装包内含 MIT `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 scapy GPL-2.0 文本。
+- **更新与只读 Web 控制台**：`netops update`（检查 GitHub Releases、下载 zip 并 SHA-256 校验；不自动安装；设置页「检查更新…」）；`netops web` 本机只读控制台（首页 / 趋势 / 最近记录 JSON；默认只监听 127.0.0.1）。
 - **隔离与只读**：证据、审计、历史记录（`incidents`、`audit.jsonl`、`reports`、`bundles`）全部在本机 `netops/logs/`。
 
 ## 快速开始
@@ -30,7 +31,7 @@ v0.2.1 资产：`NetOps-v0.2.1-win64.zip`（33,803,605 B / SHA256 `1611bfb904ce7
 python -m pip install -r requirements-dev.txt
 python -m netops --help                 # CLI
 python -m netops.gui                    # 图形界面
-python -m unittest discover -s netops/tests -t .   # 877 tests
+python -m unittest discover -s netops/tests -t .   # 1104 tests
 ```
 
 打包/安装器（需 Inno Setup 6.7.3 + `requirements-build.txt`）：
@@ -38,7 +39,7 @@ python -m unittest discover -s netops/tests -t .   # 877 tests
 ```powershell
 python -m pip install -r requirements-build.txt
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
-# 产出 dist\NetOps\、dist\NetOps-v0.2.1-win64.zip、dist\NetOps-Setup.exe、dist\SHA256SUMS.txt
+# 产出 dist\NetOps\、dist\NetOps-v0.3.0-win64.zip、dist\NetOps-Setup.exe、dist\SHA256SUMS.txt
 # 也可设置 NETOPS_PY 指定 Python，或 -Python <path>；CI 的 Build and installer job 会自动执行同等构建
 ```
 
@@ -55,12 +56,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 - [`SECURITY.md`](SECURITY.md)：安全策略、私下报告漏洞、敏感数据与 SSH/SNMP 安全建议。
 - [`CHANGELOG.md`](CHANGELOG.md)：版本变更记录（Keep a Changelog）。
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：第三方依赖许可与再分发注意（含 scapy GPL-2.0）。
-- [`NEXT_SESSION.md`](NEXT_SESSION.md)：当前 0.2.1 发布状态与后续事项（维护者交接）。
+- [`NEXT_SESSION.md`](NEXT_SESSION.md)：当前 0.3.0 发布状态与后续事项（维护者交接）。
 
 ## 测试与 CI
 
-- 全量：**877 项测试**（35 个文件），本地 0 skip；覆盖率 **81.1%**（line-rate 0.8111；11,871 stmts / 2,243 miss；门槛 75%）。
-- 本地：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（compile → JSON 资产 → 测试+覆盖率 → CLI --help → doctor）。
+- 全量：**1104 项测试**（46 个文件），本地 0 fail；覆盖率 **82.84% line / 77.75% branch**（combined 81.51%；15,058 stmts / 2,584 miss，5,354 branches / 1,191 miss；`fail_under=75`，`.coveragerc` 已启用 `branch=True`）。另：`ruff check .`（E9/F）、`mypy`（config/names/trend 3 文件）、CycloneDX 1.5 **SBOM**（`artifacts/sbom.cdx.json`）。
+- 本地：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（compile → JSON 资产 → ruff → mypy → 测试+覆盖率(branch) → SBOM → CLI --help → doctor）。
 - GitHub Actions（`.github/workflows/ci.yml`，`windows-latest` + Python 3.13，Actions Node24）：
   - `Tests and coverage`：快速测试 + 覆盖率；
   - `Build and installer`：安装 Inno Setup 6.7.3 → `build_dist.ps1 -NoSign` → 校验 zip/Setup/哈希 → 运行安装器产物测试；
@@ -76,6 +77,15 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 - 当前 `dist/` 里的预构建（本地生成）使用自签开发证书 `CN=NetOps Local Code Signing` 签名：**本机已导入信任 → Valid**；其它机器默认不信任。内部试用可运行 `dev-signing\install-dev-cert.ps1`。
 - **对外开放的受信任签名**：SignPath Foundation 免费开源签名申请尚未提交（2026-12-22 维护者决定暂缓，见 `packaging/SIGNPATH.md`）；`v0.2.1` pre-release 仍是自签开发证书，请不要把当前构建当作公开受信发布。
 - 商业/组织受信证书或 SignPath 通过后的重建清单：`packaging/CERTIFICATES.md`。
+
+## Code signing policy
+
+**Free code signing provided by SignPath.io, certificate by SignPath Foundation** — this is the intended route for publicly trusted release signatures (the SignPath Foundation application is currently on hold / not submitted; see `packaging/SIGNPATH.md`). Until it is approved, prebuilt packages are signed with the project's self-signed development certificate only (internal evaluation, **not** publicly trusted).
+
+- **Committers and reviewers**: [@guoyu901010](https://github.com/guoyu901010) — repository owner / sole maintainer
+- **Approvers**: [@guoyu901010](https://github.com/guoyu901010) — repository owner / sole maintainer (each signing request requires manual approval)
+- **Signing scope**: only artifacts built from this repository's own source and build scripts by the maintainers — `NetOps.exe`, `NetOpsCLI.exe`, `NetOps-Setup.exe` — for releases tagged from `main`.
+- **Privacy**: *This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.* See [安全与隐私](#安全与隐私); third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## 许可
 

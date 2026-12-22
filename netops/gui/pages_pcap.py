@@ -137,7 +137,7 @@ class PcapMixin:
         self.pcap_conv_title.pack(fill="x", pady=(0, 4))
         self.pcap_conv_box = tk.Frame(self.pcap_conv_wrap, bg=BG)
         self.pcap_conv_box.pack(fill="x")
-        tk.Label(self.pcap_conv_wrap, text="提示：点击任意会话行可查看该会话的端点、DNS 记录和相关异常；点击上方异常卡片可跳转到对应会话（汇总类异常会提示流信息）。",
+        tk.Label(self.pcap_conv_wrap, text="提示：点击任意会话行可查看该会话的端点、DNS 记录、相关异常、帧列表（前 100 帧）与 TCP 流重组摘要；点击上方异常卡片可跳转到对应会话（汇总类异常会提示流信息）。",
                  font=("Microsoft YaHei UI", 9), bg=BG, fg=MUTED, anchor="w").pack(fill="x", pady=(2, 0))
         self.pcap_conv_wrap.pack(fill="x", pady=(0, 8))
 

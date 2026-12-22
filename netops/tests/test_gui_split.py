@@ -61,8 +61,9 @@ EXPECTED_METHODS = {
         "_show_device_batch_mode", "_show_device_detail_mode", "_render_device_overview",
         "_render_device_problems", "_render_device_compliance", "run_device_check",
         "_run_device_single", "_run_device_batch", "_populate_device_batch", "_inventory_path",
-        "_run_online_batch", "_on_dev_batch_select", "_allow_contains",
-        "_online_workers_value", "_online_hard_timeout_value", "_set_online_controls", "_cancel_online_batch",
+        "_open_inventory_dialog", "_run_online_batch", "_on_dev_batch_select", "_allow_contains",
+        "_online_workers_value", "_online_hard_timeout_value", "_online_device_timeout_value",
+        "_set_online_controls", "_cancel_online_batch",
         "_poll_online_progress",
     ],
     "PcapMixin": [
@@ -81,7 +82,7 @@ EXPECTED_METHODS = {
         "_on_history_select", "_set_hist_text",
     ],
     "SettingsMixin": [
-        "_build_settings", "_load_table_editor", "_save_action_table", "_refresh_table_status",
+        "_build_settings", "_check_update", "_load_table_editor", "_save_action_table", "_refresh_table_status",
         "_load_probe_fields", "_save_probe_settings", "_refresh_data_safety",
         "_refresh_settings_status", "_refresh_settings", "_open_netops_dir", "_show_raw",
     ],
@@ -235,7 +236,7 @@ class GuiSplitStructureTests(unittest.TestCase):
         # Every original App method is still reachable through the public class.
         for name in owners:
             self.assertTrue(hasattr(app_mod.App, name), f"App lost method {name}")
-        self.assertEqual(sum(len(v) for v in EXPECTED_METHODS.values()), 112)
+        self.assertEqual(sum(len(v) for v in EXPECTED_METHODS.values()), 115)
 
     def test_method_bodies_match_frozen_baseline(self):
         """Freeze the post-split AST so later edits are deliberate.

@@ -21,12 +21,10 @@ planned task action is an echo script in a temp directory.
 """
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 import uuid
 from pathlib import Path
@@ -1024,7 +1022,7 @@ class RegisterScriptTests(unittest.TestCase):
 
     def test_register_dryrun_rejects_interval_below_minimum(self):
         for bad in ("4", "0", "-30"):
-            with self.subTest(every=bad), tempfile.TemporaryDirectory() as td:
+            with self.subTest(every=bad), tempfile.TemporaryDirectory():
                 name = _unique_task_name()
                 try:
                     proc = _run_ps(REGISTER_SCRIPT, "-DryRun", "-TaskName", name, "-EveryMinutes", bad)

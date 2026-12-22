@@ -1,0 +1,22 @@
+# NetOps engineering tool configuration (ruff lint + mypy type-check subset).
+# Runtime/build packaging stays in requirements-*.txt and NetOps.spec.
+
+[tool.ruff]
+target-version = "py313"
+line-length = 140
+extend-exclude = ["artifacts", "dist", "build"]
+
+[tool.ruff.lint]
+# Minimal, meaningful gate: real syntax/undefined-name/import errors and pyflakes
+# (unused/undefined names, shadowed imports). Style rewrites stay out of scope.
+select = ["E9", "F"]
+
+[tool.mypy]
+python_version = "3.13"
+ignore_missing_imports = true
+# Small, stable module subset checked by `python -m mypy` / scripts/ci.ps1.
+files = [
+    "netops/config.py",
+    "netops/device/names.py",
+    "netops/trend.py",
+]

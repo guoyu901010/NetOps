@@ -4,10 +4,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import webbrowser
 
 import tkinter as tk
 from tkinter import messagebox
 
+from .. import __version__
 from ..config import PACKAGE_DIR, WORKSPACE, load_config
 from . import presenters
 from .widgets import (
@@ -44,6 +46,18 @@ class SettingsMixin:
         self.btn_settings_exit = _btn(row0, "退出程序", self._exit_from_tray, kind="danger")
         self.btn_settings_exit.pack(side="left", padx=(8, 0))
         tk.Label(row0, text="首次启动会自动弹出向导；这里可随时重看功能说明、环境检查与 Npcap 安装指引。",
+                 font=FONT, bg=CARD, fg=MUTED).pack(side="left", padx=(12, 0))
+
+        # ---- software update (check + open release page only; never installs) ----
+        box_up = tk.Frame(self.settings_inner, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        box_up.pack(fill="x", pady=(0, 12))
+        tk.Label(box_up, text="软件更新", font=FONT_H, bg=CARD, fg=FG, anchor="w", padx=16, pady=10).pack(fill="x")
+        upd_row = tk.Frame(box_up, bg=CARD)
+        upd_row.pack(fill="x", padx=16, pady=(0, 12))
+        self.btn_check_update = _btn(upd_row, "检查更新…", self._check_update, kind="info")
+        self.btn_check_update.pack(side="left")
+        tk.Label(upd_row, text=(f"当前版本 {__version__}。检查 GitHub Releases 是否有新版本；"
+                                 "下载后需手动运行安装器/替换文件，不会自动安装。"),
                  font=FONT, bg=CARD, fg=MUTED).pack(side="left", padx=(12, 0))
 
         # ---- action code table (editable) ----
@@ -96,6 +110,32 @@ class SettingsMixin:
 
         self._load_table_editor()
         self._load_probe_fields()
+
+    def _check_update(self):
+        """Check GitHub Releases for a newer version (read-only; never installs)."""
+        from ..update import check_update
+
+        def work():
+            return check_update()
+
+        def done(info):
+            if not isinstance(info, dict):
+                return
+            if info.get("update_available"):
+                rel = info.get("release") or {}
+                url = str(rel.get("html_url") or "")
+                msg = (f"发现新版本 {info.get('latest')}（当前 {info.get('current')}）。\n"
+                       f"{url}\n\n是否用浏览器打开 Release 下载页？")
+                if messagebox.askyesno("检查更新", msg, parent=self.root):
+                    try:
+                        if url:
+                            webbrowser.open(url)
+                    except Exception:  # noqa: BLE001
+                        pass
+            else:
+                messagebox.showinfo("检查更新", f"当前已是最新版本（{info.get('current')}）。", parent=self.root)
+
+        self._run_bg("检查更新", work, done)
 
     def _load_table_editor(self):
         if not hasattr(self, "txt_table"):

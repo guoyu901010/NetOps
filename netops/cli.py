@@ -53,9 +53,109 @@ def _table_path(args, cfg) -> Path:
 
 # ---------------------------- subcommands ----------------------------
 
+def _positive_int_arg(value: str) -> int:
+    """argparse type: a positive integer (1-based indexes, counts, ...)."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(f"必须是正整数：{value!r}") from None
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"必须是正整数（从 1 开始）：{value!r}")
+    return number
+
+
+def _select_inventory_device(devices: list[dict[str, Any]], *,
+                             index: int | None = None,
+                             name: str | None = None) -> dict[str, Any]:
+    """Pick one normalized inventory device (default: the first).
+
+    ``index`` is 1-based; ``name`` matches a device ``name`` exactly, or its
+    ``host``. Raises a clear Chinese ``ValueError`` when nothing matches.
+    """
+    if index is not None and name is not None:
+        raise ValueError("--device-index 与 --device-name 不能同时指定")
+    if not devices:
+        raise ValueError("设备清单为空：没有任何设备")
+    if name is not None:
+        wanted = str(name)
+        matches = [
+            dev for dev in devices
+            if str(dev.get("name") or "") == wanted or str(dev.get("host") or "") == wanted
+        ]
+        if not matches:
+            available = "、".join(
+                str(dev.get("name") or dev.get("host") or "?") for dev in devices[:10]
+            )
+            raise ValueError(
+                f"未找到设备：{wanted}（--device-name 按 name 精确匹配或 host 匹配；可用设备：{available}）"
+            )
+        return matches[0]
+    if index is not None:
+        try:
+            position = int(index)
+        except (TypeError, ValueError):
+            raise ValueError(f"--device-index 必须是正整数：{index!r}") from None
+        if position < 1 or position > len(devices):
+            raise ValueError(
+                f"--device-index 超出范围：{position}（共 {len(devices)} 台设备，序号从 1 开始）"
+            )
+        return devices[position - 1]
+    return devices[0]
+
+
+_SNMP_OVERRIDE_ATTRS = (
+    ("snmp_version", "snmp_version"), ("snmp_port", "snmp_port"),
+    ("snmp_timeout", "snmp_timeout"), ("snmp_retries", "snmp_retries"),
+    ("snmp_bulk_size", "snmp_bulk_size"),
+    ("snmp_v3_user", "snmp_v3_user"),
+    ("snmp_v3_auth_protocol", "snmp_v3_auth_protocol"),
+    ("snmp_v3_auth_password", "snmp_v3_auth_password"),
+    ("snmp_v3_priv_protocol", "snmp_v3_priv_protocol"),
+    ("snmp_v3_priv_password", "snmp_v3_priv_password"),
+    ("snmp_v3_context", "snmp_v3_context"),
+)
+
+
+def _snmp_overrides(args) -> dict[str, Any]:
+    """Explicit SNMP flags for this invocation (None-valued flags are omitted)."""
+    out: dict[str, Any] = {}
+    for attr, key in _SNMP_OVERRIDE_ATTRS:
+        value = getattr(args, attr, None)
+        if value is not None:
+            out[key] = value
+    return out
+
+
+def _add_snmp_option_args(p) -> None:
+    """Add SNMP override flags shared by ``collect`` and ``online-batch``."""
+    p.add_argument("--snmp-version", default=None, metavar="VER",
+                   help="override SNMP version for this run: 1, 2c or 3 (default: inventory/config value)")
+    p.add_argument("--snmp-port", type=int, default=None, metavar="PORT",
+                   help="override SNMP UDP port (default 161)")
+    p.add_argument("--snmp-timeout", type=float, default=None, metavar="SECONDS",
+                   help="override SNMP request timeout in seconds (default 2.0)")
+    p.add_argument("--snmp-retries", type=int, default=None, metavar="N",
+                   help="override SNMP retries (default 1)")
+    p.add_argument("--snmp-bulk-size", type=int, default=None, metavar="N",
+                   help="override GETBULK max-repetitions (0 = GETNEXT only)")
+    p.add_argument("--snmp-v3-user", default=None, metavar="USER",
+                   help="SNMPv3 USM username (also accepts the inventory user field)")
+    p.add_argument("--snmp-v3-auth-protocol", default=None, metavar="PROTO",
+                   help="SNMPv3 auth protocol: none/md5/sha/sha1/sha224/sha256/sha384/sha512")
+    p.add_argument("--snmp-v3-auth-password", default=None, metavar="PASS",
+                   help="SNMPv3 authentication password")
+    p.add_argument("--snmp-v3-priv-protocol", default=None, metavar="PROTO",
+                   help="SNMPv3 privacy protocol: none/aes/aes128/aes192/aes256")
+    p.add_argument("--snmp-v3-priv-password", default=None, metavar="PASS",
+                   help="SNMPv3 privacy password")
+    p.add_argument("--snmp-v3-context", default=None, metavar="NAME",
+                   help="SNMPv3 context name (default empty)")
+
+
 def cmd_collect(args, cfg) -> int:
     from .collect import endpoint as ep
     from .collect import device as dv
+    from .collect import online_batch
 
     do_all = args.all or not (args.endpoint or args.device)
     bundle: dict[str, Any] = {}
@@ -82,17 +182,30 @@ def cmd_collect(args, cfg) -> int:
             inv = Path(args.inventory) if getattr(args, "inventory", None) else resolve_path(cfg["paths"]["inventory"])
             if inv.exists():
                 try:
-                    data = json.loads(inv.read_text(encoding="utf-8"))
-                    dev = data["devices"][0] if isinstance(data.get("devices"), list) and data["devices"] else data
+                    devices = online_batch.load_inventory(cfg, inv)
+                    dev = _select_inventory_device(
+                        devices,
+                        index=getattr(args, "device_index", None),
+                        name=getattr(args, "device_name", None),
+                    )
+                except Exception as exc:
+                    # Bad inventory content or an unknown/out-of-range
+                    # --device-index / --device-name: report it clearly on
+                    # stderr (no traceback) and stop without touching any device.
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 1
+                try:
                     if getattr(args, "snmp", False):
                         from .collect import snmp as snmp_collector
+                        dev = {**dev, **_snmp_overrides(args)}
                         bundle["device"] = snmp_collector.collect_snmp(dev, cfg)
                     else:
                         bundle["device"] = dv.collect_online(dev, cfg)
                 except Exception as exc:
                     bundle["device_error"] = str(exc)
                     rc = 1
-            elif args.device:
+            elif (args.device or getattr(args, "device_index", None) is not None
+                  or getattr(args, "device_name", None) is not None):
                 bundle["device_error"] = f"设备清单不存在: {inv}（用 --config-file 提供离线配置）"
                 rc = 1
     if args.out:
@@ -395,7 +508,10 @@ def cmd_online_batch(args, cfg) -> int:
     override in the per-task config copy). ``--hard-timeout`` / ``--batch-timeout``
     add an overall wall-clock budget for the whole batch: devices that have not
     finished when it expires are reported as ``ok=False`` / 采集失败 / timed_out
-    and the command returns promptly. The first Ctrl+C sets the cancellation
+    and the command returns promptly. ``--device-timeout`` adds an independent
+    wall-clock budget per device (from submission); devices that miss it are
+    reported as 采集失败 with ``timed_out=True`` while healthy devices are
+    unaffected, and the earlier of the two budgets wins. The first Ctrl+C sets the cancellation
     event: partial results are printed (uncollected devices are marked
     cancelled), then the command exits 1. A second Ctrl+C falls back to the
     normal interrupt exit code 130.
@@ -409,6 +525,8 @@ def cmd_online_batch(args, cfg) -> int:
             workers=getattr(args, "workers", 4),
             timeout_s=getattr(args, "timeout", None),
             hard_timeout_s=getattr(args, "hard_timeout", None),
+            per_device_timeout_s=getattr(args, "device_timeout", None),
+            snmp_overrides=_snmp_overrides(args) or None,
             cancel_event=cancel_event,
             table_path=_table_path(args, cfg),
         )
@@ -416,10 +534,18 @@ def cmd_online_batch(args, cfg) -> int:
         _restore_sigint(previous_sigint, sigint_installed)
     cancelled = int(res.get("cancelled") or 0)
     timed_out = int(res.get("timed_out") or 0)
+    hard_timed_out = int(res.get("hard_timed_out") or 0)
+    device_timed_out = int(res.get("per_device_timed_out") or 0)
+    if timed_out and not (hard_timed_out or device_timed_out):
+        # Backward-compatible fallback for callers/results predating the split.
+        hard_timed_out = timed_out
     if cancelled:
         print(f"note: 已取消，{cancelled} 台设备未完成采集（已按「采集失败」记录）。", file=sys.stderr)
-    if timed_out:
-        print(f"note: 批次硬超时（{res.get('hard_timeout_s')} 秒），{timed_out} 台设备未完成采集（已按「采集失败」记录）。",
+    if hard_timed_out:
+        print(f"note: 批次硬超时（{res.get('hard_timeout_s')} 秒），{hard_timed_out} 台设备未完成采集（已按「采集失败」记录）。",
+              file=sys.stderr)
+    if device_timed_out:
+        print(f"note: 单设备超时（{res.get('per_device_timeout_s')} 秒），{device_timed_out} 台设备未完成采集（已按「采集失败」记录）。",
               file=sys.stderr)
     if getattr(args, "out", None):
         out = Path(args.out)
@@ -445,6 +571,63 @@ def cmd_trend(args, cfg) -> int:
         out.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
     _print_json(res)
     return 0
+
+
+def cmd_update(args, cfg) -> int:
+    """Check GitHub Releases for updates; optionally download + sha256-verify a zip.
+
+    Never installs or replaces anything: ``--download DIR`` only writes the
+    verified release asset into DIR. Exit 1 with a plain ``error:`` message on
+    stderr (no traceback) for network / API / checksum failures.
+    """
+    from .update import UpdateError, check_update, download_update, format_update_text
+
+    timeout = getattr(args, "timeout", None)
+    json_mode = bool(getattr(args, "json", False))
+    download_dir = getattr(args, "download", None)
+    try:
+        info = check_update(timeout=timeout)
+        if download_dir:
+            release = info.get("release")
+            if not isinstance(release, dict):
+                raise UpdateError("没有可下载的 Release（当前已是最新，或仓库尚无可用 Release）")
+            downloaded = download_update(release, download_dir, timeout=timeout)
+            if json_mode:
+                payload = dict(info)
+                payload.update({
+                    "path": downloaded["path"],
+                    "sha256": downloaded["sha256"],
+                    "size": downloaded["size"],
+                    "download": downloaded,
+                })
+                _print_json(payload)
+            else:
+                print(f"已下载: {downloaded['path']}")
+                print(f"SHA256: {downloaded['sha256']}")
+        elif json_mode:
+            _print_json(info)
+        else:
+            print(format_update_text(info))
+    except (UpdateError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_web(args, cfg) -> int:
+    """Serve the read-only local Web console (binds 127.0.0.1 unless --host says otherwise)."""
+    from .webui import serve_web
+
+    logs = resolve_path(cfg["paths"]["logs_dir"])
+    host = getattr(args, "host", None) or "127.0.0.1"
+    port = getattr(args, "port", 8765)
+    days = getattr(args, "days", 7)
+    try:
+        result = serve_web(logs_dir=logs, host=host, port=port, days=days)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return int(result) if isinstance(result, int) and not isinstance(result, bool) else 0
 
 
 
@@ -601,7 +784,14 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--intent-file", default=None, help="optional baseline/intent config for drift comparison")
     c.add_argument("--intent-dir", default=None, help="directory of baseline configs (auto-select by device name)")
     c.add_argument("--inventory", default=None, help="device inventory JSON path (default: cfg paths.inventory)")
-    c.add_argument("--snmp", action="store_true", help="collect the first inventory device via SNMP (read-only v1/v2c)")
+    c.add_argument("--snmp", action="store_true",
+                   help="collect the selected inventory device via SNMP (read-only v1/v2c; default: first device)")
+    selection = c.add_mutually_exclusive_group()
+    selection.add_argument("--device-index", type=_positive_int_arg, default=None, metavar="N",
+                           help="1-based inventory device index to collect (default: first device; also with --snmp)")
+    selection.add_argument("--device-name", default=None, metavar="NAME",
+                           help="inventory device to collect by exact name or host (also with --snmp; default: first device)")
+    _add_snmp_option_args(c)
     c.add_argument("--out", default=None)
     c.set_defaults(func=cmd_collect)
 
@@ -651,6 +841,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--hard-timeout", "--batch-timeout", dest="hard_timeout", type=float,
                    default=None, metavar="SECONDS",
                    help="overall wall-clock budget for the whole batch in seconds; unfinished devices become 采集失败 (default: no limit)")
+    c.add_argument("--device-timeout", "--per-device-timeout", dest="device_timeout", type=float,
+                   default=None, metavar="SECONDS",
+                   help="per-device wall-clock budget in seconds counted from submission; unfinished devices become 采集失败 and healthy devices continue (default: no per-device limit)")
+    _add_snmp_option_args(c)
     c.add_argument("--action-table", default=None)
     c.add_argument("--out", default=None)
     c.set_defaults(func=cmd_online_batch)
@@ -661,6 +855,24 @@ def build_parser() -> argparse.ArgumentParser:
                    help="exclude retest records (trigger=retest) from both windows, per-day buckets and top diagnoses")
     c.add_argument("--out", default=None)
     c.set_defaults(func=cmd_trend)
+
+    c = sub.add_parser("update", help="check GitHub Releases for updates; optionally download + sha256-verify a release zip (never installs)")
+    c.add_argument("--check", action="store_true", default=True,
+                   help="check for a newer release (default when neither --check nor --download is given)")
+    c.add_argument("--download", default=None, metavar="DIR",
+                   help="download the latest release zip into DIR and verify its sha256 (no install)")
+    c.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    c.add_argument("--timeout", type=float, default=None, metavar="SECONDS",
+                   help="network timeout in seconds (check default 10, download default 30)")
+    c.set_defaults(func=cmd_update)
+
+    c = sub.add_parser("web", help="serve the read-only local Web console (GET only; binds 127.0.0.1 by default)")
+    c.add_argument("--host", default="127.0.0.1",
+                   help="bind address (default 127.0.0.1; pass 0.0.0.0 explicitly to listen on all interfaces)")
+    c.add_argument("--port", type=int, default=8765,
+                   help="TCP port (default 8765; 0 lets the OS pick a free port)")
+    c.add_argument("--days", type=int, default=7, help="trend window in days (1..90, default 7)")
+    c.set_defaults(func=cmd_web)
 
     c = sub.add_parser("doctor", help="delivery/environment check: Npcap guidance, writable logs, config, inventory, admin")
     c.add_argument("--out", default=None)

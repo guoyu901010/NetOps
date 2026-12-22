@@ -8,6 +8,97 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+> "Everything except real-device integration" round: SNMPv3/USM, SNMP robustness and L2 semantics,
+> GUI inventory editor + connectivity probe, per-device batch timeout, device selection, pcap frame
+> list / TCP reassembly / TLS handshake metadata, update check/download and a read-only local Web
+> console, plus engineering gates (ruff, mypy, branch coverage, SBOM) and a Code signing policy
+> section. Published as a GitHub pre-release; Windows binaries remain signed with the project's
+> self-signed development certificate (`CN=NetOps Local Code Signing`, internal evaluation — not
+> publicly trusted). TLS payload decryption is not provided (it needs session keys); only plaintext
+> handshake metadata is parsed. SNMPv3 DES/3DES privacy is not implemented (AES is supported and
+> DES gives a clear error).
+
+### Added
+
+- **SNMPv3 / USM** (`netops/collect/snmp_v3.py`): noAuthNoPriv, authNoPriv and authPriv; auth
+  HMAC-MD5 / SHA-1 / SHA-224/256/384/512 (RFC 3414 / RFC 7860 truncation); AES-CFB 128/192/256
+  privacy (RFC 3826); engine discovery, time-window resync, msgID pairing, msgFlags checks, HMAC
+  verification and REPORT/`usmStats*` error mapping. Config keys: `snmp_v3_user` (fallback `user`),
+  `snmp_v3_auth_protocol`, `snmp_v3_auth_password`, `snmp_v3_priv_protocol`, `snmp_v3_priv_password`,
+  `snmp_v3_context`. Inventory entries with `snmp_version: "3"` (or `protocol: "snmpv3"`) route to
+  SNMP without a community. DES/3DES privacy is not implemented and fails with a clear Chinese error.
+- **SNMP override flags** on `collect` and `online-batch`: `--snmp-version`, `--snmp-port`,
+  `--snmp-timeout`, `--snmp-retries`, `--snmp-bulk-size`, `--snmp-v3-user`,
+  `--snmp-v3-auth-protocol`, `--snmp-v3-auth-password`, `--snmp-v3-priv-protocol`,
+  `--snmp-v3-priv-password`, `--snmp-v3-context`. Explicit CLI values win over inventory fields
+  (online-batch merges them over each device entry before collection).
+- **SNMP L2 semantics** (`netops/collect/snmp_l2.py`, BRIDGE-MIB / Q-BRIDGE-MIB, best effort):
+  per-interface `pvid`, `allow_pass` (static egress membership) and `stp` state; top-level `vlans`,
+  `vlan_details` and `stp.disabled_ports`. Mapping uses `dot1dBasePortIfIndex`; missing tables only
+  produce warnings. `link_type` (access/trunk) is intentionally not guessed.
+- **GETBULK resilience**: on any non-zero error-status (e.g. `tooBig`) or an empty varbind list the
+  walker halves `max-repetitions` (16→8→4→2→1, non powers of two likewise) and retries, resuming
+  from the last accepted row, then falls back to GETNEXT at 1. v1 walks stay GETNEXT-only;
+  `snmp_bulk_size=0` forces GETNEXT; transport/BER/v3 REPORT errors are not swallowed.
+- **SNMP hostname IPv6**: non-literal host names resolve via `getaddrinfo` (AAAA preferred, A
+  fallback); IPv4/IPv6 literals (including `[..]` / `%zone`) keep their existing behaviour.
+- **GUI inventory editor** ("设备清单…" on the device page; `netops/gui/inventory_dialog.py`):
+  add/edit/delete/select devices, vendor/protocol drop-downs, key file browser, masked
+  `snmp_community`, port validation, unknown-field preservation, corrupt-JSON refusal, and a
+  background **connectivity test**. New `netops/collect/probe.py::probe_device()` performs one
+  lightweight SSH login check (`ssh ... exit`) or one read-only SNMP GET of `sysDescr.0` (v1/v2c/v3),
+  with no logs/incidents/artifacts written.
+- **Per-device batch timeout**: `collect_online_many(..., per_device_timeout_s=...)` /
+  `analyze_inventory(..., per_device_timeout_s=...)`; CLI `online-batch --device-timeout SECONDS`
+  (alias `--per-device-timeout`); GUI "单设备超时（秒）" input. Each device gets its own wall-clock
+  budget from submission, independent of the whole-batch hard timeout; timeout items get
+  `timed_out=True`, `timeout_scope="per_device"` and `DeviceTimeoutError`; results add
+  `per_device_timeout_s`, `per_device_timed_out` and `hard_timed_out`.
+- **Device selection for `collect --device`**: `--device-index N` (1-based) and `--device-name NAME`
+  (exact `name` or `host`), default remains the first device; both work with `--snmp`.
+- **pcap frame list / TCP reassembly / TLS metadata** (`netops/pcap/streams.py`, both the scapy and
+  raw paths): `conversations[].frames` (first 100 frames: `frame`, `ts`, `size`, `src`, `dst`,
+  `sport`, `dport`, `flags`, `payload_len`, `summary`) plus `frames_total` / `frames_truncated`; TCP
+  conversations get a `stream` summary; top-level `tcp_streams` (top 20 by bytes: `endpoints`,
+  `packets`, `segments`, `bytes`, `retransmissions`, `out_of_order`, `gaps`, `first_payload`,
+  `http_request`); `tls.client_versions`, `tls.server_versions`, `tls.cipher_suites`. Schema updated
+  with optional fields. The GUI conversation detail now shows the frame list and TCP stream summary.
+- **Update check / download** (`netops/update.py`): `check_update()` reads GitHub Releases, compares
+  semantic versions and returns release/assets metadata; `download_update()` downloads the zip and
+  verifies its SHA-256 against the asset digest or `SHA256SUMS.txt` (atomic write, basename-safe).
+  CLI `update [--check] [--download DIR] [--json] [--timeout S]`; settings page "检查更新…" button.
+  It never installs or replaces files automatically.
+- **Read-only local Web console** (`netops/webui.py`): `GET /` (HTML summary + recent incidents),
+  `/api/trend`, `/api/incidents`, `/healthz`; GET/HEAD only, HTML-escaped, no file serving, loopback
+  bind by default. CLI `web [--host 127.0.0.1] [--port 8765] [--days 7]`.
+- **Engineering gates**: `pyproject.toml` with ruff (E9/F) and mypy (config/device names/trend);
+  `scripts/make_sbom.py` generating CycloneDX 1.5 (`artifacts/sbom.cdx.json`, uploaded by CI);
+  branch coverage enabled in `.coveragerc` (`fail_under=75`, combined line+branch); CI and
+  `scripts/ci.ps1` run ruff/mypy and build the SBOM.
+- **Code signing policy** section in README (SignPath Foundation wording, committers/approvers,
+  signing scope and privacy statement) — prepared ahead of a future SignPath application.
+
+### Changed
+
+- SNMP partial column failures (IF-MIB column walks, index mapping, Q-BRIDGE enrichment) are now
+  non-fatal warnings in `snmp["warnings"]` / top-level `warnings` instead of `errors`, so they no
+  longer downgrade a healthy device to medium. Only a complete lack of interface data produces
+  top-level errors.
+- Online-batch summaries and GUI labels now distinguish `单设备超时` (`timeout_scope="per_device"`)
+  from whole-batch `硬超时`; legacy results without the scope keep the old wording.
+- `collect --snmp` help now reflects explicit device selection; test counts and coverage numbers in
+  the README / netops README were refreshed (1104 tests, 46 files).
+
+### Security
+
+- The update checker only downloads and SHA-256-verifies release assets (never executes an
+  installer); the Web console is read-only and binds 127.0.0.1 by default; the connectivity probe
+  writes nothing and SNMP credentials are never written to evidence.
+- README now carries the SignPath-required "Code signing policy" section; v0.3.0 remains a
+  self-signed development-certificate pre-release.
+
 ## [0.2.1] - 2026-12-22
 
 > Follow-up usability / accuracy round after the v0.2.0 pre-release: GUI pcap thresholds and
@@ -168,7 +259,8 @@ signature. Source is released under the MIT License.
   version control; SNMP community strings are not written to evidence. The prebuilt packages use a
   self-signed development certificate and must not be presented as publicly trusted releases.
 
-[Unreleased]: https://github.com/guoyu901010/NetOps/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/guoyu901010/NetOps/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.3.0
 [0.2.1]: https://github.com/guoyu901010/NetOps/releases/tag/v0.2.1
 [0.2.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0
 [0.1.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0

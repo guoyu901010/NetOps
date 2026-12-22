@@ -238,7 +238,6 @@ class JuniperBraceTests(unittest.TestCase):
 
 class ZteTests(unittest.TestCase):
     def test_switch_parse_and_trunk_mismatch(self):
-        from netops.device import zte_zxros
         ev = _ev("zte_switch.txt")
         self.assertEqual(ev["meta"]["vendor"], "zte_zxros")
         self.assertEqual(ev["meta"]["vendor_label"], "中兴 ZXROS")

@@ -97,6 +97,7 @@ class GuiHeadlessTests(unittest.TestCase):
         # online-batch controls/state must not leak between tests
         app.var_online_workers.set("4")
         app.var_online_hard_timeout.set("")
+        app.var_online_device_timeout.set("")
         app._online_batch_active = False
         app._online_cancel_event = None
         try:
@@ -108,6 +109,7 @@ class GuiHeadlessTests(unittest.TestCase):
         app.online_cancel_btn.configure(state="disabled")
         app.online_workers_spin.configure(state="normal")
         app.online_hard_timeout_entry.configure(state="normal")
+        app.online_device_timeout_entry.configure(state="normal")
         app.online_progress_lbl.configure(text="已处理 0/0")
         app.online_progressbar.configure(maximum=1, value=0)
         app._pcap_convs = []
@@ -837,6 +839,92 @@ class GuiHeadlessTests(unittest.TestCase):
                 self.assertEqual(self.app.var_online_hard_timeout.get(), "2.5")
         finally:
             release.set()
+
+    def test_device_online_per_device_timeout_input_and_forwarding(self):
+        inv = self.tmpdir / "inventory.json"
+        inv.write_text(json.dumps({"devices": [{"name": "SW-A", "host": "192.0.2.1"}]}), encoding="utf-8")
+        self.app.cfg["paths"]["inventory"] = str(inv)
+        self.app.show_page("device")
+        self.root.update()
+        page = self.app._pages["device"]
+        self.assertTrue(self._find_widgets_by_text(page, "单设备超时（秒）："))
+        self.assertEqual(self.app.var_online_device_timeout.get(), "")
+        self.assertIsNone(self.app._online_device_timeout_value())
+        for raw, expected in (("", None), ("0", None), (" 0 ", None), ("0.0", None),
+                              ("5", 5.0), ("0.5", 0.5), (" 7 ", 7.0)):
+            with self.subTest(raw=raw):
+                self.app.var_online_device_timeout.set(raw)
+                self.assertEqual(self.app._online_device_timeout_value(), expected)
+        for raw in ("-1", "abc", "5s", "nan", "inf"):
+            with self.subTest(raw=raw):
+                self.app.var_online_device_timeout.set(raw)
+                with self.assertRaises(ValueError) as cm:
+                    self.app._online_device_timeout_value()
+                self.assertIn("单设备超时", str(cm.exception))
+        # per-device timeout forwarded; control disabled while running
+        res = {"schema": "netops.online-batch.v1",
+               "summary": {"total": 1, "ok": 0, "failed": 1, "healthy": 0,
+                           "faults": 0, "by_diagnosis": {"采集失败": 1}},
+               "items": []}
+        seen = {}
+        started = threading.Event()
+        release = threading.Event()
+
+        def fake_analyze(cfg, inventory_path=None, *, workers=4, timeout_s=None, **kw):
+            seen["kw"] = dict(kw)
+            started.set()
+            release.wait(15)
+            return res
+
+        try:
+            with mock.patch("netops.collect.online_batch.analyze_inventory", side_effect=fake_analyze), \
+                    mock.patch("netops.gui.app.messagebox.showinfo"), \
+                    mock.patch("netops.gui.app.messagebox.showerror"):
+                self.app.var_online_device_timeout.set("0.8")
+                self.app._run_online_batch()
+                self.assertTrue(started.wait(5))
+                self.assertEqual(str(self.app.online_device_timeout_entry.cget("state")), "disabled")
+                release.set()
+                self._pump(15.0)
+                self.assertFalse(self.app._busy)
+                self.assertEqual(seen["kw"].get("per_device_timeout_s"), 0.8)
+                self.assertEqual(str(self.app.online_device_timeout_entry.cget("state")), "normal")
+                self.assertEqual(self.app.var_online_device_timeout.get(), "0.8")
+        finally:
+            release.set()
+        # presenter labels distinguish per-device timeouts from batch hard timeouts
+        from netops.gui import presenters
+        item = {"file": "a.txt", "device": "SW-A", "timed_out": True, "timeout_scope": "per_device",
+                "cancelled": False, "ok": False, "error": "单设备超时"}
+        self.assertEqual(presenters.batch_row_values(item)[3], "单设备超时")
+        self.assertEqual(presenters.batch_item_decision(item)["diagnosis"], "单设备超时")
+        self.assertIn("单设备超时", presenters.batch_item_summary_text(item))
+
+    def test_settings_check_update_button_and_handlers(self):
+        self.app.show_page("settings")
+        self.root.update()
+        page = self.app._pages["settings"]
+        self.assertTrue(hasattr(self.app, "btn_check_update"))
+        self.assertTrue(self._find_widgets_by_text(page, "软件更新"))
+        self.assertTrue(self._find_widgets_by_text(page, "检查更新…"))
+        fake = {"current": "0.2.1", "latest": "0.3.0", "update_available": True,
+                "release": {"html_url": "https://example.invalid/release"}}
+        with mock.patch("netops.update.check_update", return_value=fake), \
+                mock.patch("netops.gui.pages_settings.messagebox.askyesno", return_value=False) as ask, \
+                mock.patch("netops.gui.pages_settings.webbrowser.open") as open_url:
+            self.app._check_update()
+            self._pump(15.0)
+        ask.assert_called_once()
+        self.assertIn("0.3.0", ask.call_args[0][1])
+        open_url.assert_not_called()
+        with mock.patch("netops.update.check_update",
+                        return_value={"current": "0.2.1", "latest": "0.2.1",
+                                      "update_available": False, "release": {}}), \
+                mock.patch("netops.gui.pages_settings.messagebox.showinfo") as info:
+            self.app._check_update()
+            self._pump(15.0)
+        info.assert_called_once()
+        self.assertIn("最新", info.call_args[0][1])
 
     def test_device_online_batch_hard_timeout_marks_timed_out_rows(self):
         inv = self.tmpdir / "inventory.json"
@@ -2964,7 +3052,7 @@ class GuiHeadlessTests(unittest.TestCase):
         self.assertEqual(pending, ["show", "exit"])
         with mock.patch.object(self.app, "_restore_ui") as restore_ui, \
                 mock.patch.object(self.app, "_exit_ui") as exit_ui, \
-                mock.patch.object(self.root, "after") as after:
+                mock.patch.object(self.root, "after"):
             self.app._tray_queue.put_nowait("show")
             self.app._poll_tray_events()
             restore_ui.assert_called_once()

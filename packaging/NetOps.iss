@@ -16,7 +16,7 @@
 ; Version comes from netops.__version__: build_dist.ps1 passes /DAppVersion=<x.y.z>.
 ; The default below keeps a standalone ISCC compile usable; keep it in sync with netops/__init__.py.
 #ifndef AppVersion
-  #define AppVersion "0.2.1"
+  #define AppVersion "0.3.0"
 #endif
 
 [Setup]

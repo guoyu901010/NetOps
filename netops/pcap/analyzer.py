@@ -65,6 +65,18 @@ reader) -- never as a placeholder for a known packet.  ``dns_slow`` anchors the
 slowest response in ``slow_queries``; ``tcp_slow_connect`` anchors the SYN-ACK
 of the slowest handshake; ``tls_alert`` anchors the alert record itself while
 ``tls_handshake_failure`` keeps anchoring the first ClientHello.
+
+Evidence extensions (additive, same shape on both engines): each of the
+top-50 conversations carries ``frames`` (first ``MAX_CONV_FRAMES`` = 100
+frames with frame/ts/size/src/dst/sport/dport/flags/payload_len/summary),
+``frames_total`` and ``frames_truncated``; the top-level ``tcp_streams`` list
+reassembles up to 20 TCP flows by sequence number (out-of-order,
+retransmission/overlap and gap accounting, printable ``first_payload``
+preview, optional ``http_request`` line); and ``tls`` gains cleartext
+``client_versions`` / ``server_versions`` / ``cipher_suites`` handshake
+metadata.  TLS payloads are never decrypted: only ClientHello / ServerHello
+fields sent in the clear (and alert headers) are read.  Shared implementation
+lives in :mod:`netops.pcap.streams` so the scapy and raw engines agree.
 """
 from __future__ import annotations
 
@@ -77,6 +89,16 @@ import socket
 import struct
 from pathlib import Path
 from typing import Any
+
+from .streams import (
+    MAX_CONV_FRAMES,
+    MAX_TCP_STREAMS,
+    TlsHandshakeMetadata,
+    _dns_read_name as _dns_read_name,
+    _parse_dns_message,
+    build_frame_record,
+    summarize_tcp_stream,
+)
 
 DNS_RCODES = {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
 DNS_SLOW_MS = 500
@@ -233,6 +255,20 @@ def _resolve_target(target: str | None) -> tuple[str | None, int | None]:
     return host, port
 
 
+def _udp_payload(available: bytes, udp_len: int) -> bytes:
+    """UDP payload bounded by the UDP length field (shared parity helper).
+
+    Both engines pass the bytes following the UDP header up to the end of the
+    captured frame plus the on-wire UDP length field.  Padding beyond the
+    declared UDP length is excluded, so scapy (which may expose Ethernet
+    padding in the UDP payload) and raw agree on payload_len / summaries.
+    """
+    total = int(udp_len)
+    if total < 8:
+        return bytes(available)
+    return bytes(available)[:total - 8]
+
+
 def _parse_sni(payload: bytes) -> str | None:
     try:
         p = 5 + 4 + 2 + 32
@@ -346,6 +382,31 @@ def _tls_failure_summary(item: dict) -> str:
     return f"TLS 握手失败：{label}" + (f" (SNI={sni})" if sni else "")
 
 
+def _all_tcp_streams(flows: dict) -> list[dict]:
+    """Reassembled payload summaries for every TCP flow, sorted bytes desc.
+
+    Uses the per-flow payload segments collected by both analyzer engines:
+    stream_segs is the arrival-ordered list of
+    (src_ip, sport, dst_ip, dport, seq, payload) and packets the flow's
+    total TCP packet count.  Handshake-only flows yield bytes=0 and an empty
+    first_payload.
+    """
+    items: list[dict] = []
+    for fkey, fl in flows.items():
+        item = summarize_tcp_stream(
+            list(fkey), int(fl.get("packets") or 0), fl.get("client"),
+            list(fl.get("stream_segs") or []),
+        )
+        items.append(item)
+    items.sort(key=lambda s: (-s["bytes"], -s["packets"], s["endpoints"]))
+    return items
+
+
+def _build_tcp_streams(flows: dict, limit: int = MAX_TCP_STREAMS) -> list[dict]:
+    """Top TCP stream summaries by deduplicated payload bytes (desc), capped."""
+    return _all_tcp_streams(flows)[:limit]
+
+
 def _slow_dns_item(rec: dict) -> dict:
     return {"qname": rec["qname"], "qtype": rec["qtype"], "latency_ms": rec["latency_ms"],
             "rcode": rec["rcode"], "frame": rec["frame"], "query_frame": rec["query_frame"],
@@ -401,91 +462,6 @@ def _tcp_connect_metrics(flows: dict,
     return metrics, slow_connects, expert_items
 
 
-def _dns_read_name(msg: bytes, off: int) -> tuple[str, int]:
-    """Decode a (possibly compressed) DNS domain name; returns (name with trailing '.', next offset)."""
-    labels: list[str] = []
-    n = len(msg)
-    jumped = False
-    end_off = off
-    jumps = 0
-    while True:
-        if off >= n:
-            raise ValueError("truncated qname")
-        ln = msg[off]
-        if ln == 0:
-            off += 1
-            if not jumped:
-                end_off = off
-            break
-        if (ln & 0xC0) == 0xC0:
-            if off + 1 >= n:
-                raise ValueError("truncated pointer")
-            ptr = ((ln & 0x3F) << 8) | msg[off + 1]
-            if not jumped:
-                end_off = off + 2
-            jumped = True
-            jumps += 1
-            if jumps > 20 or ptr >= n:
-                raise ValueError("bad pointer")
-            off = ptr
-            continue
-        if ln & 0xC0:
-            raise ValueError("bad label")
-        off += 1
-        if off + ln > n:
-            raise ValueError("truncated label")
-        labels.append(msg[off:off + ln].decode("ascii", "replace"))
-        off += ln
-        if not jumped:
-            end_off = off
-    return (".".join(labels) + "." if labels else "."), end_off
-
-
-def _parse_dns_message(msg: bytes) -> dict[str, Any] | None:
-    """Minimal DNS message parser for the fallback path (A/AAAA/CNAME answers).
-
-    Returns ``{'id','qr','rcode','questions':[{'qname','qtype'}],'answers':[str,...]}``
-    or ``None`` when the message is malformed/truncated (never raises).
-    """
-    try:
-        if len(msg) < 12:
-            return None
-        ident, flags, qdcount, ancount, _nscount, _arcount = struct.unpack_from(">HHHHHH", msg, 0)
-        qr = (flags >> 15) & 1
-        rcode = flags & 0xF
-        off = 12
-        questions: list[dict[str, Any]] = []
-        for _ in range(min(int(qdcount), 10)):
-            qname, off = _dns_read_name(msg, off)
-            if off + 4 > len(msg):
-                raise ValueError("truncated question")
-            qtype, _qclass = struct.unpack_from(">HH", msg, off)
-            off += 4
-            questions.append({"qname": qname, "qtype": int(qtype)})
-        answers: list[str] = []
-        for _ in range(min(int(ancount), 100)):
-            _name, off = _dns_read_name(msg, off)
-            if off + 10 > len(msg):
-                raise ValueError("truncated answer")
-            rtype, _rclass, _ttl, rdlen = struct.unpack_from(">HHIH", msg, off)
-            off += 10
-            if off + rdlen > len(msg):
-                raise ValueError("truncated rdata")
-            rdata = msg[off:off + rdlen]
-            if rtype == 1 and rdlen == 4:
-                answers.append(socket.inet_ntoa(rdata))
-            elif rtype == 28 and rdlen == 16:
-                answers.append("AAAA:" + socket.inet_ntop(socket.AF_INET6, rdata))
-            elif rtype == 5:
-                cname, _ = _dns_read_name(msg, off)
-                answers.append("CNAME:" + cname)
-            off += rdlen
-        return {"id": int(ident), "qr": qr, "rcode": int(rcode),
-                "questions": questions, "answers": answers}
-    except Exception:
-        return None
-
-
 def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
                    dns_slow_ms: int | float | None = None,
                    tcp_slow_ms: int | float | None = None) -> dict[str, Any]:
@@ -516,6 +492,7 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
     dns_latency_samples: list[float] = []
     slow_dns_all: list[dict] = []
     tls: dict[str, Any] = {"client_hellos": 0, "server_hellos": 0, "sni": [], "alerts": []}
+    tls_meta = TlsHandshakeMetadata()
     icmp_by_tc: collections.Counter = collections.Counter()
     icmp_unreachable: list[dict] = []
     arp_requests: collections.Counter = collections.Counter()
@@ -550,16 +527,20 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
             arp_mac_order.setdefault(ip, []).append(mac)
         arp_mac_first.setdefault((ip, mac), (frames, ts))
 
-    def conv(proto: str, a: str, b: str, ts: float, size: int) -> None:
+    def conv(proto: str, a: str, b: str, ts: float, size: int,
+             frame_record: dict | None = None) -> None:
         key = (proto, tuple(sorted((a, b))))
         c = conversations.get(key)
         if c is None:
             c = conversations[key] = {"proto": proto, "endpoints": list(key[1]),
-                                      "packets": 0, "bytes": 0, "first": ts, "last": ts}
+                                      "packets": 0, "bytes": 0, "first": ts, "last": ts,
+                                      "frames": []}
         c["packets"] += 1
         c["bytes"] += size
         c["first"] = min(c["first"], ts)
         c["last"] = max(c["last"], ts)
+        if frame_record is not None and len(c["frames"]) < MAX_CONV_FRAMES:
+            c["frames"].append(frame_record)
 
     with PcapReader(path) as reader:
         for pkt in reader:
@@ -608,7 +589,10 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
                 udp = pkt[UDP]
                 sport, dport = int(udp.sport), int(udp.dport)
                 if relevant(ip_src, ip_dst, sport, dport):
-                    conv("udp", f"{ip_src}:{sport}", f"{ip_dst}:{dport}", ts, size)
+                    udp_data = _udp_payload(bytes(udp.payload), int(udp.len))
+                    conv("udp", f"{ip_src}:{sport}", f"{ip_dst}:{dport}", ts, size,
+                         build_frame_record(frames, ts, size, ip_src, ip_dst, sport,
+                                            dport, "udp", 0, udp_data))
 
             if pkt.haslayer(DNS) and (pkt.haslayer(UDP) or pkt.haslayer(TCP)):
                 # mDNS (5353) / LLMNR (5355) / multicast discovery traffic is NOT
@@ -699,7 +683,6 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
                 sport, dport = int(tcp.sport), int(tcp.dport)
                 if not relevant(ip_src, ip_dst, sport, dport):
                     continue
-                conv("tcp", f"{ip_src}:{sport}", f"{ip_dst}:{dport}", ts, size)
                 fkey = tuple(sorted((f"{ip_src}:{sport}", f"{ip_dst}:{dport}")))
                 fl = flows.get(fkey)
                 if fl is None:
@@ -711,9 +694,17 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
                         "client": None, "server": None,
                         "seen_seg": set(), "seen_ack": set(), "retrans": 0, "dup_ack": 0,
                         "zero_window": 0,
+                        "packets": 0, "stream_segs": [],
                     }
                 flags = int(tcp.flags)
                 payload = bytes(tcp.payload)
+                conv("tcp", f"{ip_src}:{sport}", f"{ip_dst}:{dport}", ts, size,
+                     build_frame_record(frames, ts, size, ip_src, ip_dst, sport, dport,
+                                        "tcp", flags, payload))
+                fl["packets"] += 1
+                if payload:
+                    fl["stream_segs"].append((ip_src, sport, ip_dst, dport,
+                                              int(tcp.seq), payload))
                 is_syn = bool(flags & 0x02) and not bool(flags & 0x10)
                 is_synack = bool(flags & 0x02) and bool(flags & 0x10)
                 is_rst = bool(flags & 0x04)
@@ -773,6 +764,7 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
                             tflow["client_hello_frame"] = frames
                             tflow["client_hello_ts"] = ts
                         sni = _parse_sni(payload)
+                        tls_meta.add_client_hello(payload)
                         if sni:
                             tflow["sni"] = sni
                             if sni not in tls["sni"]:
@@ -780,6 +772,7 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
                     elif hs_type == 2:
                         tls["server_hellos"] += 1
                         tflow["server_hello"] = True
+                        tls_meta.add_server_hello(payload)
                 elif payload[:2] == b"\x15\x03":
                     protocols["tls"] += 1
                     level, desc_code, desc_name = _tls_alert_fields(payload)
@@ -898,12 +891,20 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
         add_expert("error", "arp_ip_mac_conflict", c_frame, c_ts,
                    f"IP-MAC 冲突: {ip} 对应 {', '.join(sorted_macs)}", "")
 
+    all_streams = _all_tcp_streams(flows)
+    stream_by_key = {tuple(s["endpoints"]): s for s in all_streams}
     for c in conversations.values():
         c["duration_s"] = round(c["last"] - c["first"], 6)
         c["throughput_kbps"] = (round(c["bytes"] * 8 / 1000 / c["duration_s"], 3)
                                  if c["duration_s"] > 0 else 0.0)
         c["first"] = round(c["first"], 6)
         c["last"] = round(c["last"], 6)
+        c["frames_total"] = int(c["packets"])
+        c["frames_truncated"] = c["frames_total"] > len(c["frames"])
+        if c["proto"] == "tcp":
+            stream_summary = stream_by_key.get(tuple(c["endpoints"]))
+            if stream_summary is not None:
+                c["stream"] = dict(stream_summary)
     slow_flows = [
         {"proto": c["proto"], "endpoints": list(c["endpoints"]), "packets": c["packets"],
          "bytes": c["bytes"], "duration_s": c["duration_s"],
@@ -923,6 +924,7 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
         },
         "protocols": dict(protocols),
         "conversations": conv_list,
+        "tcp_streams": all_streams[:MAX_TCP_STREAMS],
         "dns": {
             "query_count": sum(1 for r in dns_records if r["kind"] == "query"),
             "response_count": sum(1 for r in dns_records if r["kind"] == "response"),
@@ -951,6 +953,9 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
             "sni": tls["sni"],
             "alerts": tls["alerts"][:50],
             "handshake_failures": tls_failures,
+            "client_versions": tls_meta.client_versions,
+            "server_versions": tls_meta.server_versions,
+            "cipher_suites": tls_meta.cipher_suites,
         },
         "icmp": {"by_type_code": dict(icmp_by_tc), "unreachable": icmp_unreachable},
         "arp": {
@@ -992,6 +997,7 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
     dns_latency_samples: list[float] = []
     slow_dns_all: list[dict] = []
     tls: dict[str, Any] = {"client_hellos": 0, "server_hellos": 0, "sni": [], "alerts": []}
+    tls_meta = TlsHandshakeMetadata()
     tls_capture: dict[tuple, dict] = {}
     flows: dict[tuple, dict] = {}
     experts: list[dict] = []
@@ -1027,16 +1033,20 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
             return True
         return target_port in (sport, dport)
 
-    def conv(proto_name: str, a: str, b: str, tsf: float, size: int) -> None:
+    def conv(proto_name: str, a: str, b: str, tsf: float, size: int,
+             frame_record: dict | None = None) -> None:
         key = (proto_name, tuple(sorted((a, b))))
         c = convs.get(key)
         if c is None:
             c = convs[key] = {"proto": proto_name, "endpoints": list(key[1]),
-                              "packets": 0, "bytes": 0, "first": tsf, "last": tsf}
+                              "packets": 0, "bytes": 0, "first": tsf, "last": tsf,
+                              "frames": []}
         c["packets"] += 1
         c["bytes"] += size
         c["first"] = min(c["first"], tsf)
         c["last"] = max(c["last"], tsf)
+        if frame_record is not None and len(c["frames"]) < MAX_CONV_FRAMES:
+            c["frames"].append(frame_record)
 
     def add_expert(severity: str, code: str, frame: int, ts_val: float,
                    summary: str, flow: str = "") -> None:
@@ -1153,7 +1163,6 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
             sport, dport = struct.unpack_from(">HH", l4, 0)
             if not relevant(src, dst, sport, dport):
                 continue
-            conv("tcp", f"{src}:{sport}", f"{dst}:{dport}", tsf, len(raw))
             fkey = tuple(sorted((f"{src}:{sport}", f"{dst}:{dport}")))
             fl = flows.get(fkey)
             if fl is None:
@@ -1165,6 +1174,7 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                     "client": None, "server": None,
                     "seen_seg": set(), "seen_ack": set(), "retrans": 0, "dup_ack": 0,
                     "zero_window": 0,
+                    "packets": 0, "stream_segs": [],
                 }
             seq, ack, off_flags, window = struct.unpack_from(">IIHH", l4, 4)
             flags = off_flags & 0xFF
@@ -1175,6 +1185,12 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
             # accounting matches the scapy path on padded captures.
             payload = (raw[l4_start + tcp_hdr_len:]
                        if 20 <= tcp_hdr_len <= len(l4) else b"")
+            conv("tcp", f"{src}:{sport}", f"{dst}:{dport}", tsf, len(raw),
+                 build_frame_record(frames, tsf, len(raw), src, dst, sport, dport,
+                                    "tcp", flags, payload))
+            fl["packets"] += 1
+            if payload:
+                fl["stream_segs"].append((src, sport, dst, dport, int(seq), payload))
             is_syn = bool(flags & 0x02) and not bool(flags & 0x10)
             is_synack = bool(flags & 0x02) and bool(flags & 0x10)
             is_rst = bool(flags & 0x04)
@@ -1233,6 +1249,7 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                         tflow["client_hello_frame"] = frames
                         tflow["client_hello_ts"] = tsf
                     sni = _parse_sni(payload)
+                    tls_meta.add_client_hello(payload)
                     if sni:
                         tflow["sni"] = sni
                         if sni not in tls["sni"]:
@@ -1240,6 +1257,7 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                 elif hs_type == 2:
                     tls["server_hellos"] += 1
                     tflow["server_hello"] = True
+                    tls_meta.add_server_hello(payload)
             elif payload[:2] == b"\x15\x03":
                 protocols["tls"] += 1
                 level, desc_code, desc_name = _tls_alert_fields(payload)
@@ -1312,7 +1330,12 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                                 add_expert("error", "dns_" + rc.lower(), frames, tsf,
                                            f"DNS 响应 {rc}: {qname}", f"{dst} -> {src}")
             if relevant(src, dst, sport, dport):
-                conv("udp", f"{src}:{sport}", f"{dst}:{dport}", tsf, len(raw))
+                udp_available = raw[l4_start + 8:] if l4_start + 8 <= len(raw) else b""
+                udp_len_field = struct.unpack_from(">H", l4, 4)[0]
+                udp_data = _udp_payload(udp_available, udp_len_field)
+                conv("udp", f"{src}:{sport}", f"{dst}:{dport}", tsf, len(raw),
+                     build_frame_record(frames, tsf, len(raw), src, dst, sport, dport,
+                                        "udp", 0, udp_data))
         elif proto == 1:
             protocols["icmp"] += 1
             itype, icode = (l4[0], l4[1]) if len(l4) >= 2 else (0, 0)
@@ -1414,12 +1437,20 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
         add_expert("error", "arp_ip_mac_conflict", c_frame, c_ts,
                    f"IP-MAC 冲突: {ip} 对应 {', '.join(sorted_macs)}", "")
 
+    all_streams = _all_tcp_streams(flows)
+    stream_by_key = {tuple(s["endpoints"]): s for s in all_streams}
     for c in convs.values():
         c["duration_s"] = round(c["last"] - c["first"], 6)
         c["throughput_kbps"] = (round(c["bytes"] * 8 / 1000 / c["duration_s"], 3)
                                 if c["duration_s"] > 0 else 0.0)
         c["first"] = round(c["first"], 6)
         c["last"] = round(c["last"], 6)
+        c["frames_total"] = int(c["packets"])
+        c["frames_truncated"] = c["frames_total"] > len(c["frames"])
+        if c["proto"] == "tcp":
+            stream_summary = stream_by_key.get(tuple(c["endpoints"]))
+            if stream_summary is not None:
+                c["stream"] = dict(stream_summary)
     slow_flows = [
         {"proto": c["proto"], "endpoints": list(c["endpoints"]), "packets": c["packets"],
          "bytes": c["bytes"], "duration_s": c["duration_s"],
@@ -1435,6 +1466,7 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                  "duration_s": round((ts_last - ts_first), 6) if ts_first is not None else 0.0},
         "protocols": dict(protocols),
         "conversations": conv_list,
+        "tcp_streams": all_streams[:MAX_TCP_STREAMS],
         "dns": {"query_count": sum(1 for r in dns_records if r["kind"] == "query"),
                 "response_count": sum(1 for r in dns_records if r["kind"] == "response"),
                 "rcodes": dict(dns_rcodes), "timeouts": dns_timeouts,
@@ -1450,7 +1482,10 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                 "handshake_failures": [dict(x, reason="syn_no_reply") for x in syn_no_reply]},
         "tls": {"client_hellos": tls["client_hellos"], "server_hellos": tls["server_hellos"],
                 "sni": tls["sni"], "alerts": tls["alerts"][:50],
-                "handshake_failures": tls_failures},
+                "handshake_failures": tls_failures,
+                "client_versions": tls_meta.client_versions,
+                "server_versions": tls_meta.server_versions,
+                "cipher_suites": tls_meta.cipher_suites},
         "icmp": {"by_type_code": dict(icmp_by_tc), "unreachable": icmp_unreachable},
         "arp": {"requests": sum(arp_requests.values()), "replies": arp_replies,
                 "unanswered": arp_unanswered[:50], "ip_mac_conflicts": ip_mac_conflicts},

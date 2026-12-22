@@ -54,6 +54,8 @@ class DeviceMixin:
         self.online_cancel_btn = _btn(r3, "取消", self._cancel_online_batch, kind="ghost")
         self.online_cancel_btn.configure(state="disabled")
         self.online_cancel_btn.pack(side="left", padx=(6, 0))
+        self.inventory_btn = _btn(r3, "设备清单…", self._open_inventory_dialog, kind="ghost")
+        self.inventory_btn.pack(side="left", padx=(8, 0))
         r3b = tk.Frame(box, bg=CARD)
         r3b.pack(fill="x", padx=16, pady=(0, 8))
         tk.Label(r3b, text="整批硬超时（秒）：", font=FONT, bg=CARD, fg=MUTED).pack(side="left")
@@ -61,6 +63,14 @@ class DeviceMixin:
         self.online_hard_timeout_entry = _entry(r3b, self.var_online_hard_timeout, width=7)
         self.online_hard_timeout_entry.pack(side="left", padx=(4, 12))
         tk.Label(r3b, text="整批采集的总时长上限（秒，可填小数）；留空或 0 表示不限",
+                 font=("Microsoft YaHei UI", 9), bg=CARD, fg=MUTED).pack(side="left")
+        r3c = tk.Frame(box, bg=CARD)
+        r3c.pack(fill="x", padx=16, pady=(0, 8))
+        tk.Label(r3c, text="单设备超时（秒）：", font=FONT, bg=CARD, fg=MUTED).pack(side="left")
+        self.var_online_device_timeout = tk.StringVar(value="")
+        self.online_device_timeout_entry = _entry(r3c, self.var_online_device_timeout, width=7)
+        self.online_device_timeout_entry.pack(side="left", padx=(4, 12))
+        tk.Label(r3c, text="单台设备从提交起算的时长上限（秒，可填小数）；留空或 0 表示不限",
                  font=("Microsoft YaHei UI", 9), bg=CARD, fg=MUTED).pack(side="left")
         r4 = tk.Frame(box, bg=CARD)
         r4.pack(fill="x", padx=16, pady=(0, 14))
@@ -384,6 +394,11 @@ class DeviceMixin:
         rel = paths.get("inventory") if isinstance(paths, dict) else None
         return resolve_path(rel or "netops/inventory.json")
 
+    def _open_inventory_dialog(self):
+        """Open the device inventory editor dialog (lazy import avoids an import cycle)."""
+        from .inventory_dialog import open_inventory_dialog
+        return open_inventory_dialog(self)
+
     def _online_workers_value(self) -> int:
         """Read the concurrency spinbox, clamped to 1..16 (default 4 on bad input)."""
         try:
@@ -413,6 +428,23 @@ class DeviceMixin:
                 f"整批硬超时（秒）无效（当前：{raw}）：请填写大于 0 的秒数，留空或 0 表示不限。")
         return None if value == 0 else float(value)
 
+    def _online_device_timeout_value(self) -> float | None:
+        """Parse the per-device timeout input: blank/0 -> None, positive seconds -> float."""
+        try:
+            raw = str(self.var_online_device_timeout.get()).strip()
+        except (AttributeError, tk.TclError):
+            raw = ""
+        if not raw:
+            return None
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = float("nan")
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(
+                f"单设备超时（秒）无效（当前：{raw}）：请填写大于 0 的秒数，留空或 0 表示不限。")
+        return None if value == 0 else float(value)
+
     def _set_online_controls(self, running: bool) -> None:
         """Enable/disable the online-batch buttons, workers spinbox and timeout input."""
         try:
@@ -420,6 +452,7 @@ class DeviceMixin:
             self.online_cancel_btn.configure(state="normal" if running else "disabled")
             self.online_workers_spin.configure(state="disabled" if running else "normal")
             self.online_hard_timeout_entry.configure(state="disabled" if running else "normal")
+            self.online_device_timeout_entry.configure(state="disabled" if running else "normal")
         except tk.TclError:
             pass
 
@@ -475,6 +508,7 @@ class DeviceMixin:
         """
         try:
             hard_timeout_s = self._online_hard_timeout_value()
+            device_timeout_s = self._online_device_timeout_value()
         except ValueError as exc:
             msg = str(exc)
             self.last_error = (msg, "")
@@ -523,6 +557,7 @@ class DeviceMixin:
             except Exception as exc:  # noqa: BLE001
                 raise RuntimeError(f"在线批量采集功能暂不可用（缺少 netops.collect.online_batch）：{exc}") from exc
             return analyze_inventory(cfg, workers=workers, hard_timeout_s=hard_timeout_s,
+                                     per_device_timeout_s=device_timeout_s,
                                      cancel_event=cancel_event, progress_cb=on_progress)
 
         def cleanup():
@@ -556,11 +591,22 @@ class DeviceMixin:
             timed_out = res.get("timed_out")
             if timed_out is None:
                 timed_out = sum(1 for it in items if isinstance(it, dict) and it.get("timed_out"))
+            per_dev_timeout = res.get("per_device_timed_out")
+            if per_dev_timeout is None:
+                per_dev_timeout = sum(1 for it in items if isinstance(it, dict)
+                                      and it.get("timed_out") and it.get("timeout_scope") == "per_device")
+            hard_timeout = res.get("hard_timed_out")
+            if hard_timeout is None:
+                hard_timeout = max(0, int(timed_out) - int(per_dev_timeout))
             info_text = f"在线采集：共 {total} 台，成功 {ok}，失败 {failed}，正常 {healthy}，异常 {faults}。"
             if cancelled:
                 info_text += f"已取消 {cancelled} 台（未完成的设备未采集）。"
             if timed_out:
-                info_text += f"批次硬超时 {timed_out} 台（未在时限内完成）。"
+                if per_dev_timeout:
+                    info_text += (f"超时 {timed_out} 台（硬超时 {hard_timeout}、单设备超时 {per_dev_timeout}；"
+                                  "未在时限内完成）。")
+                else:
+                    info_text += f"批次硬超时 {timed_out} 台（未在时限内完成）。"
             if items:
                 info_text += "点击任意一行查看该设备的配置总结、问题与合规检查。"
             else:
@@ -569,7 +615,10 @@ class DeviceMixin:
             if cancelled:
                 final_text += f"（已取消 {cancelled}）"
             if timed_out:
-                final_text += f"（硬超时 {timed_out}）"
+                if per_dev_timeout:
+                    final_text += f"（超时 {timed_out}）"
+                else:
+                    final_text += f"（硬超时 {timed_out}）"
             try:
                 self.online_progress_lbl.configure(text=final_text)
                 self.online_progressbar.configure(maximum=max(1, int(total)), value=int(total))

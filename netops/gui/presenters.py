@@ -197,13 +197,22 @@ def device_worst_severity(ev: dict, decision: dict | None = None) -> str:
     return "ok"
 
 
+def _batch_timeout_state(item: dict) -> str:
+    """Label for a batch placeholder: cancelled / per-device timeout / hard timeout."""
+    if item.get("cancelled"):
+        return "已取消"
+    if item.get("timed_out"):
+        return "单设备超时" if item.get("timeout_scope") == "per_device" else "硬超时"
+    return ""
+
+
 def batch_item_summary_text(item: dict) -> str:
     """Multi-line summary + problem list for a selected batch item."""
     if not isinstance(item, dict):
         return ""
     item = redact_secrets(item)
     lines: list[str] = []
-    state = "已取消" if item.get("cancelled") else ("硬超时" if item.get("timed_out") else "")
+    state = _batch_timeout_state(item)
     error = item.get("error")
     if state:
         # Placeholder item: the device was never collected, so there is no real
@@ -296,7 +305,7 @@ def batch_row_values(item: dict) -> tuple[str, str, str, str, str, str]:
         file_name = PurePath(file_name).name or file_name
     except Exception:
         pass
-    state = "已取消" if item.get("cancelled") else ("硬超时" if item.get("timed_out") else "")
+    state = _batch_timeout_state(item)
     if state or item.get("error"):
         return (file_name, str(item.get("device") or "-"), str(item.get("vendor_label") or item.get("vendor") or "-"),
                 state or "分析失败", "", "—")
@@ -322,7 +331,7 @@ def batch_row_tag(item: dict) -> str:
 
 def batch_item_decision(item: dict) -> dict:
     """Return a DecisionCard-compatible decision dict for a batch item."""
-    state = "已取消" if item.get("cancelled") else ("硬超时" if item.get("timed_out") else "")
+    state = _batch_timeout_state(item)
     d = item.get("decision")
     if isinstance(d, dict) and d.get("diagnosis") and not state:
         return d
@@ -666,6 +675,63 @@ def pcap_expert_click_target(ev: dict, expert: dict) -> int | None:
     return best_idx
 
 
+def _frame_ts_text(ts: Any) -> str:
+    try:
+        return _dt.datetime.fromtimestamp(float(ts)).strftime("%H:%M:%S.%f")[:-3]
+    except Exception:
+        return "-"
+
+
+def conv_frames_text(conv: dict) -> str:
+    """Frame list for one conversation (first 100 frames kept by the analyzer)."""
+    frames = conv.get("frames") or []
+    if not isinstance(frames, list) or not frames:
+        return ""
+    try:
+        total = int(conv.get("frames_total", conv.get("packets", len(frames))))
+    except Exception:
+        total = len(frames)
+    lines = ["", f"帧列表（显示前 {len(frames)} 帧 / 共 {total} 个包）："]
+    for fr in frames[:100]:
+        if not isinstance(fr, dict):
+            continue
+        src = str(fr.get("src") or "?")
+        dst = str(fr.get("dst") or "?")
+        if fr.get("sport") is not None:
+            src += f":{fr.get('sport')}"
+        if fr.get("dport") is not None:
+            dst += f":{fr.get('dport')}"
+        flags = str(fr.get("flags") or "-")
+        lines.append(
+            f"  #{fr.get('frame', '?')}  {_frame_ts_text(fr.get('ts'))}  "
+            f"{int(fr.get('size') or 0)} B  负载 {int(fr.get('payload_len') or 0)} B  "
+            f"{src} → {dst}  {flags}  {fr.get('summary') or ''}"
+        )
+    if total > len(frames):
+        lines.append(f"  …共 {total} 个包，仅保留前 {len(frames)} 帧")
+    return "\n".join(lines)
+
+
+def conv_stream_text(conv: dict) -> str:
+    """TCP reassembly summary for one conversation (when the analyzer provided it)."""
+    st = conv.get("stream")
+    if not isinstance(st, dict):
+        return ""
+    lines = [
+        "", "TCP 流重组摘要：",
+        f"  段数 {st.get('segments', 0)} · 去重字节 {st.get('bytes', 0)} · "
+        f"重传 {st.get('retransmissions', 0)} · 乱序 {st.get('out_of_order', 0)} · "
+        f"缺口 {st.get('gaps', 0)}",
+    ]
+    req = st.get("http_request")
+    if req:
+        lines.append("  HTTP 请求行：" + str(req))
+    payload = st.get("first_payload")
+    if payload:
+        lines.append("  首段负载预览：" + str(payload))
+    return "\n".join(lines)
+
+
 def conv_detail_text(ev: dict, conv: dict) -> str:
     """Human-readable drill-down for one conversation (endpoints, DNS, experts)."""
     eps = [str(e) for e in (conv.get("endpoints") or []) if e]
@@ -729,6 +795,9 @@ def conv_detail_text(ev: dict, conv: dict) -> str:
             lines.append(f"  …共 {len(exp_hits)} 条，仅显示前 60 条")
     else:
         lines.append("  （无）")
+    extra = [part for part in (conv_stream_text(conv), conv_frames_text(conv)) if part]
+    if extra:
+        return "\n".join(lines) + "\n" + "\n".join(extra)
     return "\n".join(lines)
 
 

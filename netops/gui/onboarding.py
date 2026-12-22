@@ -15,7 +15,7 @@ import tkinter as tk
 
 from ..config import PACKAGE_DIR, WORKSPACE
 from .app import (
-    ACCENT,
+    ACCENT,  # noqa: F401  (legacy re-export)
     BG,
     BORDER,
     CARD,
@@ -24,10 +24,10 @@ from .app import (
     FONT_B,
     FONT_H,
     FONT_T,
-    INFO,
+    INFO,  # noqa: F401
     MUTED,
     PANEL,
-    SOFT,
+    SOFT,  # noqa: F401
     ScrollFrame,
     _btn,
 )
@@ -518,4 +518,3 @@ class OnboardingWizard(tk.Toplevel):
             self.destroy()
         except Exception:
             pass
-

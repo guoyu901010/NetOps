@@ -8,12 +8,20 @@ inside the unit suite would recurse); scripts/ci.ps1 is exercised separately.
 """
 
 import configparser
+import importlib.metadata
+import importlib.util
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
+import tomllib
 import unittest
 from pathlib import Path
+
+import netops
 
 try:
     import yaml
@@ -28,6 +36,8 @@ COVERAGERC = ROOT / ".coveragerc"
 GITIGNORE = ROOT / ".gitignore"
 COVERAGE_SCRIPT = ROOT / "scripts" / "coverage.ps1"
 CI_SCRIPT = ROOT / "scripts" / "ci.ps1"
+PYPROJECT = ROOT / "pyproject.toml"
+SBOM_SCRIPT = ROOT / "scripts" / "make_sbom.py"
 BUILD_DIST = ROOT / "build_dist.ps1"
 BUILD_CLI = ROOT / "packaging" / "build_cli.ps1"
 BUILD_INSTALLER = ROOT / "packaging" / "build_installer.ps1"
@@ -104,6 +114,16 @@ def _coverage_config() -> configparser.ConfigParser:
     parser = configparser.ConfigParser(interpolation=None)
     parser.read(str(COVERAGERC), encoding="utf-8-sig")
     return parser
+
+
+def _pyproject() -> dict:
+    if not PYPROJECT.is_file():
+        raise AssertionError("pyproject.toml missing")
+    with PYPROJECT.open("rb") as fh:
+        data = tomllib.load(fh)
+    if not isinstance(data, dict):
+        raise AssertionError("pyproject.toml root is not a table")
+    return data
 
 
 def _requirement_lines() -> list:
@@ -200,6 +220,23 @@ class WorkflowAssetTests(unittest.TestCase):
         self.assertIn("artifacts/coverage.xml", paths)
         self.assertIn("artifacts/htmlcov", paths)
         self.assertIn("artifacts/doctor.json", paths)
+        self.assertIn("artifacts/sbom.cdx.json", paths)
+
+    def test_test_job_runs_ruff_mypy_and_uploads_sbom(self):
+        data = _workflow()
+        steps = _steps(data, "test")
+        script = _run_text(steps)
+        self.assertIn("python -m ruff check .", script)
+        self.assertIn("python -m mypy", script)
+        upload = _step(steps, "Upload SBOM")
+        self.assertEqual(upload["uses"], "actions/upload-artifact@v7")
+        self.assertEqual(str(upload.get("if", "")).strip(), "always()")
+        self.assertEqual(str(upload.get("continue-on-error")).lower(), "true")
+        with_ = upload.get("with") or {}
+        self.assertEqual(with_.get("if-no-files-found"), "warn")
+        self.assertEqual(str(with_.get("path")), "artifacts/sbom.cdx.json")
+        ci_step = next(s for s in steps if "scripts/ci.ps1" in str(s.get("run", "")))
+        self.assertIn("SBOM", str(ci_step.get("name", "")))
 
     def test_workflow_artifact_paths_match_coverage_config(self):
         uploads = _upload_steps(_workflow(), "test")
@@ -504,6 +541,8 @@ class RequirementsDevTests(unittest.TestCase):
         self.assertGreaterEqual(len(coverage_parts), 2)
         self.assertTrue(all(part.isdigit() for part in coverage_parts), pins.get("coverage"))
         self.assertTrue(pins.get("pywin32", "").isdigit(), pins.get("pywin32"))
+        self.assertEqual(pins.get("ruff"), "0.17.5")
+        self.assertEqual(pins.get("mypy"), "1.20.2")
         self.assertNotIn("pillow", pins, "Pillow is not needed by the headless unit suite")
 
     def test_requirements_dev_comments_explain_versions_and_optional_packaging(self):
@@ -521,7 +560,8 @@ class CoverageConfigTests(unittest.TestCase):
         self.assertEqual(parser.get("run", "source").strip(), "netops")
         omit = [p.strip() for p in parser.get("run", "omit").splitlines() if p.strip()]
         self.assertIn("netops/tests/*", omit)
-        self.assertEqual(parser.get("run", "branch").strip().lower(), "false")
+        self.assertEqual(parser.get("run", "branch").strip().lower(), "true",
+                         "branch coverage must stay enabled in .coveragerc")
 
     def test_coveragerc_report_threshold_and_exclude_lines(self):
         parser = _coverage_config()
@@ -545,6 +585,145 @@ class CoverageConfigTests(unittest.TestCase):
         paths = [p.strip() for p in parser.get("paths", "source").splitlines() if p.strip()]
         self.assertIn("netops", paths)
         self.assertTrue(any("*/netops" in p for p in paths), paths)
+
+
+class PyprojectQualityGateTests(unittest.TestCase):
+    """pyproject.toml is the single source of truth for the ruff and mypy gates."""
+
+    def test_pyproject_configures_ruff_for_py313_with_meaningful_rules(self):
+        data = _pyproject()
+        ruff = (data.get("tool") or {}).get("ruff") or {}
+        self.assertEqual(str(ruff.get("target-version")).lower(), "py313")
+        line_length = ruff.get("line-length")
+        self.assertIsInstance(line_length, int)
+        self.assertGreaterEqual(line_length, 100)
+        self.assertLessEqual(line_length, 160)
+        excludes = [str(x).replace("\\", "/").strip("/") for x in (ruff.get("extend-exclude") or [])]
+        for generated in ("artifacts", "dist", "build"):
+            self.assertIn(generated, excludes, "ruff must exclude generated dir %s" % generated)
+        lint = ruff.get("lint") or {}
+        select = [str(s).upper() for s in (lint.get("select") or [])]
+        self.assertIn("F", select, "pyflakes (undefined/unused names) must be gated")
+        self.assertIn("E9", select, "syntax and I/O errors must be gated")
+        self.assertFalse(lint.get("ignore"), "lint gate must not be globally disabled")
+
+    def test_pyproject_configures_mypy_for_the_stable_subset(self):
+        data = _pyproject()
+        mypy = (data.get("tool") or {}).get("mypy") or {}
+        self.assertEqual(str(mypy.get("python_version")), "3.13")
+        self.assertIs(mypy.get("ignore_missing_imports"), True)
+        files = [str(p).replace("\\", "/") for p in (mypy.get("files") or [])]
+        self.assertGreaterEqual(len(files), 1)
+        for rel in files:
+            self.assertTrue((ROOT / rel).is_file(), "mypy target missing: %s" % rel)
+        for expected in ("netops/config.py", "netops/device/names.py", "netops/trend.py"):
+            self.assertIn(expected, files)
+
+    def test_ruff_check_passes_on_the_repository(self):
+        if importlib.util.find_spec("ruff") is None:
+            self.skipTest("ruff is not installed; install requirements-dev.txt")
+        proc = subprocess.run(
+            [sys.executable, "-m", "ruff", "check", "."],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=180,
+            encoding="utf-8", errors="replace",
+        )
+        self.assertEqual(proc.returncode, 0, "ruff check failed:\n%s\n%s" % (proc.stdout, proc.stderr))
+
+    def test_mypy_passes_for_the_configured_subset(self):
+        if importlib.util.find_spec("mypy") is None:
+            self.skipTest("mypy is not installed; install requirements-dev.txt")
+        proc = subprocess.run(
+            [sys.executable, "-m", "mypy"],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=240,
+            encoding="utf-8", errors="replace",
+        )
+        combined = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, "mypy failed:\n%s" % combined)
+        self.assertIn("Success: no issues found", combined)
+
+
+class SbomAssetTests(unittest.TestCase):
+    """scripts/make_sbom.py emits CycloneDX 1.5 for the installed project deps."""
+
+    @staticmethod
+    def _normalise(name: str) -> str:
+        return re.sub(r"[-_.]+", "-", name).lower()
+
+    def _run(self, out_path: Path, *extra: str):
+        return subprocess.run(
+            [sys.executable, str(SBOM_SCRIPT), "--out", str(out_path), *extra],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=180,
+            encoding="utf-8", errors="replace",
+        )
+
+    def test_make_sbom_generates_cyclonedx_15_for_installed_requirements(self):
+        self.assertTrue(SBOM_SCRIPT.is_file(), "scripts/make_sbom.py missing")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "sbom.cdx.json"
+            proc = self._run(out, "--timestamp", "2026-01-02T03:04:05Z")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertTrue(out.is_file(), "SBOM was not written to --out")
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(data.get("bomFormat"), "CycloneDX")
+            self.assertEqual(data.get("specVersion"), "1.5")
+            self.assertEqual(data.get("version"), 1)
+            self.assertRegex(str(data.get("serialNumber", "")), r"^urn:uuid:[0-9a-f-]{36}$")
+            meta = data.get("metadata") or {}
+            self.assertEqual(meta.get("timestamp"), "2026-01-02T03:04:05Z")
+            self.assertTrue(meta.get("tools"), "metadata.tools missing")
+            root = meta.get("component") or {}
+            self.assertEqual(root.get("name"), "NetOps")
+            self.assertEqual(root.get("version"), netops.__version__)
+            components = data.get("components") or []
+            self.assertGreaterEqual(len(components), 6)
+            by_name = {}
+            for item in components:
+                self.assertEqual(item.get("type"), "library")
+                self.assertTrue(item.get("name"))
+                self.assertTrue(item.get("version"))
+                self.assertEqual(item.get("scope"), "required")
+                self.assertRegex(str(item.get("purl", "")), r"^pkg:pypi/[a-z0-9._-]+@[^\s]+$")
+                self.assertEqual(item.get("bom-ref"), item.get("purl"))
+                key = self._normalise(item["name"])
+                self.assertNotIn(key, by_name, "duplicate SBOM component: %s" % key)
+                by_name[key] = item
+            # Every requirements-dev pin is installed for the unit suite and must be listed.
+            for name, version in _requirement_pins().items():
+                self.assertIn(name, by_name, "SBOM missing requirements-dev package %s" % name)
+                self.assertEqual(by_name[name]["version"], version, name)
+            # Required transitive dependencies of mypy are followed via Requires-Dist.
+            for dep in ("mypy-extensions", "typing-extensions", "pathspec"):
+                self.assertIn(dep, by_name, "SBOM missing transitive dependency %s" % dep)
+            # Unrelated packages from a developer workstation are filtered out.
+            for unrelated in ("requests", "playwright", "pytest", "aiohttp", "netmiko"):
+                self.assertNotIn(unrelated, by_name, "SBOM should exclude unrelated package %s" % unrelated)
+            dependencies = data.get("dependencies") or []
+            root_dep = next((d for d in dependencies if d.get("ref") == root.get("bom-ref")), None)
+            self.assertIsNotNone(root_dep, "missing root dependency entry")
+            self.assertIn(by_name["scapy"]["bom-ref"], root_dep.get("dependsOn", []))
+
+    def test_make_sbom_scopes_components_to_requested_requirements(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            req = Path(tmp) / "only-coverage.txt"
+            req.write_text("coverage==7.18.0\n", encoding="utf-8")
+            out = Path(tmp) / "scoped.cdx.json"
+            proc = self._run(out, "--requirements", str(req))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            names = {self._normalise(c["name"]) for c in data.get("components") or []}
+            self.assertIn("coverage", names)
+            self.assertNotIn("scapy", names)
+            self.assertNotIn("requests", names)
+            self.assertEqual(len(names), len(data.get("components") or []), "duplicate component names")
+
+    def test_make_sbom_rejects_missing_requirements_file(self):
+        self.assertTrue(SBOM_SCRIPT.is_file(), "scripts/make_sbom.py missing")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "missing.cdx.json"
+            proc = self._run(out, "--requirements", str(Path(tmp) / "nope.txt"))
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("requirements file not found", proc.stderr)
+            self.assertFalse(out.exists())
 
 
 class ScriptAssetTests(unittest.TestCase):
@@ -575,7 +754,8 @@ class ScriptAssetTests(unittest.TestCase):
         text = _read(CI_SCRIPT)
         for token in ("[int]$CoverageFailUnder = 75", "[switch]$SkipCoverage", "compileall",
                       "netops_gui_entry.py", "netops_cli_entry.py", "netops --help", "doctor", "artifacts/doctor.json",
-                      "coverage.ps1", "$LASTEXITCODE", "netops.delivery.v1"):
+                      "coverage.ps1", "$LASTEXITCODE", "netops.delivery.v1",
+                      "ruff", "check", "mypy", "make_sbom.py", "artifacts/sbom.cdx.json"):
             self.assertIn(token, text)
         self.assertIn("json", text.lower())
         self.assertIn("exit $Code", text)

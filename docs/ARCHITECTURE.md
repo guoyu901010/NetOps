@@ -32,19 +32,22 @@ NetOps/
 │  ├─ cli.py                CLI 子命令、run_once 编排、输出格式化（JSON 以 UTF-8 写入 --out）
 │  ├─ config.py             DEFAULTS + config.json 合并；源码/冻结路径；config.json 与 inventory.json 的解析
 │  ├─ collect/              endpoint.py（调 PowerShell 采集脚本）、device.py（离线/在线 SSH）、batch.py、
-│  │                        online_batch.py（inventory 并发采集）、snmp.py（自实现 BER，只读 SNMP v1/v2c）
+│  │                        online_batch.py（inventory 并发采集）、snmp.py（自实现 BER，只读 SNMP v1/v2c/v3）、
+│  │                        snmp_v3.py（USM/authPriv）、snmp_l2.py（BRIDGE/Q-BRIDGE L2）、probe.py（连通性探测）
 │  ├─ device/               detect.py、huawei_vrp / h3c_comware / cisco_ios / zte_zxros / juniper_junos / generic、
 │  │                        registry.py、analysis.py、compliance.py、names.py、baselines.py
 │  ├─ capture/live.py       实时抓包（网卡过滤、BPF 语法校验、可停止）
-│  ├─ pcap/                 reader.py（流式纯 Python pcap/pcapng 读取）、analyzer.py（scapy / raw / fallback → pcap-evidence.v1）
+│  ├─ pcap/                 reader.py（流式纯 Python pcap/pcapng 读取）、analyzer.py（scapy / raw / fallback → pcap-evidence.v1）、
+│  │                        streams.py（帧记录、TCP 流重组、TLS 握手元数据）
 │  ├─ decide/               engine.py（证据合并）、rules_endpoint.py / rules_device.py / rules_pcap.py、
 │  │                        table.py（动作码表查找与参数过滤）、advice.py
 │  ├─ exec/executor.py      白名单本机动作：确认、备份、执行、验证、失败自动回滚、手动 rollback
 │  ├─ audit.py / history.py  incident 读写、状态边车、audit.jsonl、HTML 报告、日志轮转
 │  ├─ retest.py / bundle.py  复测（重新采集/解析并重跑决策）、诊断包 ZIP 导出
-│  ├─ trend.py / delivery.py 巡检趋势、环境/交付检查（Npcap 检测、doctor）
+│  ├─ trend.py / delivery.py / update.py / webui.py  巡检趋势、环境/交付检查（Npcap 检测、doctor）、
+│  │                        更新检查/下载校验、只读本机 Web 控制台
 │  ├─ gui/                  app.py（核心/导航/后台任务/托盘接线）、widgets.py、pages_*.py（6 个 mixin）、
-│  │                        presenters.py（纯函数展示层）、onboarding.py、tray.py、smoke.py
+│  │                        presenters.py（纯函数展示层）、inventory_dialog.py（设备清单编辑器）、onboarding.py、tray.py、smoke.py
 │  ├─ schema/               evidence.v2 / device-evidence.v1 / pcap-evidence.v1 / decision.v1 / action_codes.schema.json
 │  ├─ scripts/collect_endpoint.ps1   端点只读采集（兼容 Windows PowerShell 5.1 / 7）
 │  ├─ tests/                单元测试（离线）、fixtures 与生成器
@@ -100,12 +103,15 @@ flowchart LR
 - **设备配置**：`collect/device.py::collect_from_file` 读取配置文本（可选规划基线文件或目录），`device/detect.py` 识别厂家，
   对应解析器产出 `netops.device-evidence.v1`（接口、VLAN、STP、路由、接口简报、errors、`security`、可选 `intent`）。只解析文本，不连接设备。
 - **在线采集**：`collect/device.py` 用系统 OpenSSH（`BatchMode=yes`，仅密钥）执行厂家注册表中的只读 `display`/`show` 命令，先尝试单会话关闭分页，失败回退逐命令；
-  `collect/snmp.py` 是无第三方依赖的 BER/SNMP 只读客户端（v1/v2c GET/GETNEXT；v2c walk 优先 GETBULK，被拒时回退 GETNEXT），支持 IPv4 与 IPv6 目标；
-  **SNMP community 必须显式配置**，不写入证据。`collect/online_batch.py` 用线程池并发多台设备并逐台诊断（`netops.online-batch.v1`），
-  支持硬超时、取消、进度回调与可调并发；单台失败不中断整批，超时/未开始设备以 `ok:false` 失败项返回。
+  `collect/snmp.py` 是 BER/SNMP 只读客户端（v1/v2c GET/GETNEXT/GETBULK；GETBULK 遇 tooBig 自适应缩小后回退 GETNEXT），
+  `collect/snmp_v3.py` 实现 SNMPv3/USM（noAuthNoPriv/authNoPriv/authPriv、MD5/SHA-1/SHA-2、AES-CFB 128/192/256；DES 不支持），
+  `collect/snmp_l2.py` 做 BRIDGE-MIB/Q-BRIDGE-MIB 的 PVID/allow_pass/STP best-effort 映射（部分失败只写 warnings）；
+  **SNMP community/密码必须显式配置**，不写入证据。`collect/probe.py` 做单设备 SSH/SNMP 连通性探测（不落盘）。
+  `collect/online_batch.py` 用线程池并发多台设备并逐台诊断（`netops.online-batch.v1`），支持整批硬超时、单设备超时、取消、进度回调与可调并发；
+  单台失败不中断整批，超时/未开始设备以 `ok:false` 失败项返回。
 - **抓包**：`capture/live.py` 通过 Npcap+scapy 实时抓包；`pcap/analyzer.py::analyze_pcap(..., engine='auto')` 分析 pcap/pcapng：
   默认对 ≥512 KiB 的以太网抓包走纯 Python `raw` 快速路径（流式 reader），否则走 scapy，必要时回退纯 Python；阈值与慢查询/慢连接阈值可配置（默认 500 ms / 1000 ms）。
-  输出 `netops.pcap-evidence.v1`（协议统计、会话、DNS、TCP、TLS、ICMP、ARP、专家锚点与耗时指标）。
+  输出 `netops.pcap-evidence.v1`（协议统计、会话、DNS、TCP、TLS、ICMP、ARP、专家锚点与耗时指标；0.3.0 起会话带 `frames` 前 100 帧、`stream` 摘要，顶层 `tcp_streams` 与 TLS `client_versions`/`server_versions`/`cipher_suites` 元数据——不做 TLS 解密）。
 
 ### 3.2 决策
 
@@ -123,6 +129,7 @@ flowchart LR
 - `bundle.py::export_bundle` 生成 `logs/bundles/NetOps-<id>-bundle-<ts>.zip`（manifest + incident + report + evidence + attachments + backups + audit 片段 + 关联复测/父记录 + README）；
 - `trend.py::build_trend(logs_dir, days=7, exclude_retests=False)` 从 `logs/incidents/*.json` 按本地日历日聚合最近 N 天 vs 上一周期（`netops.trend.v1`；`exclude_retests=True` 跳过 `trigger=retest`）；
 - `delivery.py` 提供 `netops doctor` 的环境检查（`netops.delivery.v1`：Npcap 检测与指引、日志/配置/清单/scapy/管理员状态）。
+- `update.py` 用 GitHub Releases API 做版本检查并下载/校验 zip（SHA-256、原子写、不执行安装器）；`webui.py` 提供只读本机 Web 控制台（`GET /`、`/api/trend`、`/api/incidents`、`/healthz`，默认 127.0.0.1）；GUI 设备页 `inventory_dialog.py` 读写 `inventory.json` 并调用 `probe.py`。
 
 ### 3.4 受控执行与修复闭环
 

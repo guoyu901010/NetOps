@@ -131,6 +131,51 @@ def _rst_packet(sport=443, dport=50000):
             / TCP(sport=sport, dport=dport, flags="RA", seq=5001, ack=1100))
 
 
+def _tcp_data(src="192.168.3.19", dst="93.184.216.34", sport=50000, dport=443,
+              seq=1001, ack=5001, flags="PA", payload=b""):
+    """Ethernet/IPv4/TCP segment for stream-reassembly fixtures."""
+    pkt = (Ether() / IP(src=src, dst=dst)
+           / TCP(sport=sport, dport=dport, flags=flags, seq=seq, ack=ack, window=8192))
+    return pkt / Raw(payload) if payload else pkt
+
+
+def _client_hello_full(sni="example.com", versions=(0x0304, 0x0303),
+                       suites=(0x1301, 0x1302, 0x1303)):
+    """TLS ClientHello record with optional supported_versions extension.
+
+    versions=None omits extension 43 (legacy 0x0303 is then the only version).
+    """
+    body = b"\x03\x03" + b"\x00" * 32 + b"\x00"
+    cs = b"".join(int(s).to_bytes(2, "big") for s in suites)
+    body += len(cs).to_bytes(2, "big") + cs
+    body += b"\x01\x00"
+    exts = b""
+    if sni is not None:
+        name = sni.encode()
+        sni_entry = b"\x00" + len(name).to_bytes(2, "big") + name
+        sni_list = len(sni_entry).to_bytes(2, "big") + sni_entry
+        exts += (0).to_bytes(2, "big") + len(sni_list).to_bytes(2, "big") + sni_list
+    if versions is not None:
+        vdata = b"".join(int(v).to_bytes(2, "big") for v in versions)
+        vext = bytes([len(vdata)]) + vdata
+        exts += (43).to_bytes(2, "big") + len(vext).to_bytes(2, "big") + vext
+    body += len(exts).to_bytes(2, "big") + exts
+    hs = b"\x01" + len(body).to_bytes(3, "big") + body
+    return b"\x16\x03\x01" + len(hs).to_bytes(2, "big") + hs
+
+
+def _server_hello_full(suite=0x1302, selected_version=0x0304, legacy_version=0x0303):
+    """TLS ServerHello record with optional supported_versions selection."""
+    body = int(legacy_version).to_bytes(2, "big") + b"\x11" * 32 + b"\x00"
+    body += int(suite).to_bytes(2, "big") + b"\x00"
+    exts = b""
+    if selected_version is not None:
+        exts += (43).to_bytes(2, "big") + (2).to_bytes(2, "big") + int(selected_version).to_bytes(2, "big")
+    body += len(exts).to_bytes(2, "big") + exts
+    hs = b"\x02" + len(body).to_bytes(3, "big") + body
+    return b"\x16\x03\x03" + len(hs).to_bytes(2, "big") + hs
+
+
 def _expert_tuples(ev, code=None):
     return [(e["code"], e["severity"], e["frame"], e["ts"], e["summary"], e["flow"])
             for e in ev["experts"] if code is None or e["code"] == code]
@@ -1403,6 +1448,368 @@ class PcapAnalyzerTests(unittest.TestCase):
         self.assertEqual(ef["icmp"]["by_type_code"], {"3/1": 2, "8/0": 1})
         self.assertEqual([u["frame"] for u in ef["icmp"]["unreachable"]], [2, 4])
         self.assertEqual(_expert_tuples(ef), _expert_tuples(ev))
+
+    # ---------------- conversation frames / TCP reassembly / TLS metadata ----------------
+
+    def test_conversation_frames_fields_and_summaries(self):
+        pkts = _dns_pair(rcode=0) + _handshake() + _pad(2)
+        p = self._write("conv_frames.pcap", pkts)
+        ev = analyzer.analyze_pcap(p)
+        self.assertEqual(ev["meta"]["engine"], "scapy")
+        convs = ev["conversations"]
+        self.assertEqual(len(convs), 4)
+        for c in convs:
+            self.assertIsInstance(c["frames"], list)
+            self.assertTrue(c["frames"])
+            self.assertEqual(c["frames_total"], c["packets"])
+            self.assertFalse(c["frames_truncated"])
+            self.assertEqual(len(c["frames"]), c["frames_total"])
+            self.assertEqual([f["frame"] for f in c["frames"]],
+                             sorted(f["frame"] for f in c["frames"]))
+            for f in c["frames"]:
+                self.assertEqual(set(f), {"frame", "ts", "size", "src", "dst", "sport", "dport",
+                                          "flags", "payload_len", "summary"})
+                self.assertGreater(f["frame"], 0)
+                self.assertGreater(f["ts"], 0)
+                self.assertGreater(f["size"], 0)
+                self.assertIsInstance(f["summary"], str)
+                self.assertTrue(f["summary"])
+
+        dns_conv = next(c for c in convs if any(ep.endswith(":53100") for ep in c["endpoints"]))
+        self.assertEqual(dns_conv["frames"], [
+            {"frame": 1, "ts": round(BASE_TS, 6), "size": len(bytes(pkts[0])),
+             "src": "192.168.3.19", "dst": "192.168.3.1", "sport": 53100, "dport": 53,
+             "flags": "", "payload_len": len(bytes(pkts[0][UDP].payload)),
+             "summary": "DNS query example.com"},
+            {"frame": 2, "ts": round(BASE_TS + 0.01, 6), "size": len(bytes(pkts[1])),
+             "src": "192.168.3.1", "dst": "192.168.3.19", "sport": 53, "dport": 53100,
+             "flags": "", "payload_len": len(bytes(pkts[1][UDP].payload)),
+             "summary": "DNS response example.com"},
+        ])
+        tcp_conv = next(c for c in convs if any(ep.endswith(":50000") for ep in c["endpoints"]))
+        self.assertEqual([f["frame"] for f in tcp_conv["frames"]], [3, 4, 5])
+        self.assertEqual([f["flags"] for f in tcp_conv["frames"]], ["SYN", "SYN,ACK", "ACK"])
+        self.assertEqual([f["summary"] for f in tcp_conv["frames"]],
+                         ["TCP SYN", "TCP SYN,ACK", "TCP ACK"])
+        self.assertEqual([f["sport"] for f in tcp_conv["frames"]], [50000, 443, 50000])
+        self.assertTrue(all(f["payload_len"] == 0 for f in tcp_conv["frames"]))
+        pad_conv = next(c for c in convs if any(ep.endswith(":40000") for ep in c["endpoints"]))
+        pad = pad_conv["frames"][0]
+        self.assertEqual((pad["frame"], pad["flags"], pad["payload_len"], pad["summary"]),
+                         (6, "", 3, "UDP (3 bytes)"))
+
+    def test_conversation_frames_cap_100_and_truncation_flag(self):
+        self.assertEqual(analyzer.MAX_CONV_FRAMES, 100)
+        pkts = [Ether() / IP(src="10.0.0.1", dst="10.0.0.2") / UDP(sport=40000, dport=5000)
+                / Raw(b"x") for _ in range(120)]
+        p = self._write("conv_frames_120.pcap", pkts)
+        ev = analyzer.analyze_pcap(p)
+        self.assertEqual(len(ev["conversations"]), 1)
+        c = ev["conversations"][0]
+        self.assertEqual(len(c["frames"]), 100)
+        self.assertEqual(c["frames_total"], 120)
+        self.assertTrue(c["frames_truncated"])
+        self.assertEqual([f["frame"] for f in c["frames"]], list(range(1, 101)))
+        self.assertEqual(c["frames"][0]["ts"], round(BASE_TS, 6))
+        self.assertEqual(c["frames"][-1]["ts"], round(BASE_TS + 0.99, 6))
+        # raw engine builds identical frames/truncation flags
+        self.assertEqual(analyzer.analyze_pcap(p, engine="raw")["conversations"],
+                         ev["conversations"])
+        # exactly at the cap: retained in full, not flagged truncated
+        pkts100 = [Ether() / IP(src="10.0.0.1", dst="10.0.0.2") / UDP(sport=40000, dport=5000)
+                   / Raw(b"y") for _ in range(100)]
+        p100 = self._write("conv_frames_100.pcap", pkts100)
+        c100 = analyzer.analyze_pcap(p100)["conversations"][0]
+        self.assertEqual((len(c100["frames"]), c100["frames_total"], c100["frames_truncated"]),
+                         (100, 100, False))
+
+    def test_tcp_stream_reassembly_out_of_order_and_http_request(self):
+        part1 = b"GET /index.html HTTP/1.1\r\n"
+        part2 = b"Host: example.com\r\n"
+        part3 = b"\r\n"
+        base = 1001
+        pkts = _handshake() + [
+            _tcp_data(seq=base, payload=part1),
+            _tcp_data(seq=base + len(part1) + len(part2), payload=part3),
+            _tcp_data(seq=base + len(part1), payload=part2),
+        ]
+        p = self._write("tcp_stream_http.pcap", pkts)
+        ev = analyzer.analyze_pcap(p)
+        full = part1 + part2 + part3
+        self.assertEqual(ev["tcp_streams"], [{
+            "endpoints": ["192.168.3.19:50000", "93.184.216.34:443"],
+            "proto": "tcp",
+            "packets": 6,
+            "segments": 3,
+            "bytes": len(full),
+            "retransmissions": 0,
+            "out_of_order": 1,
+            "gaps": 0,
+            "first_payload": r"GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n",
+            "http_request": "GET /index.html HTTP/1.1",
+        }])
+        tcp_conv = next(c for c in ev["conversations"] if any(ep.endswith(":50000") for ep in c["endpoints"]))
+        self.assertEqual(tcp_conv["stream"], ev["tcp_streams"][0])
+        self.assertEqual([f["summary"] for f in tcp_conv["frames"]], [
+            "TCP SYN", "TCP SYN,ACK", "TCP ACK",
+            "HTTP GET /index.html HTTP/1.1",
+            "TCP PSH,ACK data (2 bytes)",
+            "TCP PSH,ACK data (19 bytes)",
+        ])
+        for other in (analyzer.analyze_pcap(p, engine="raw"),
+                      analyzer._analyze_fallback(str(p), None, None)):
+            self.assertEqual(other["tcp_streams"], ev["tcp_streams"])
+            self.assertEqual(other["conversations"], ev["conversations"])
+
+    def test_tcp_stream_retransmissions_overlap_and_gaps(self):
+        pkts = _handshake(sport=50002) + [
+            _tcp_data(sport=50002, seq=2001, payload=b"HELLO"),   # new [0,5)
+            _tcp_data(sport=50002, seq=2006, payload=b" WORLD"),  # new [5,11)
+            _tcp_data(sport=50002, seq=2001, payload=b"HELLO"),   # full duplicate
+            _tcp_data(sport=50002, seq=2008, payload=b"LO!!!"),   # overlap 4 + 1 new byte
+            _tcp_data(sport=50002, seq=2020, payload=b"END"),     # gap [12,19)
+            _tcp_data(sport=50002, seq=2020, payload=b"END"),     # full duplicate
+        ]
+        p = self._write("tcp_stream_retrans.pcap", pkts)
+        ev = analyzer.analyze_pcap(p)
+        self.assertEqual(ev["tcp_streams"], [{
+            "endpoints": ["192.168.3.19:50002", "93.184.216.34:443"],
+            "proto": "tcp",
+            "packets": 9,
+            "segments": 6,
+            "bytes": 15,
+            "retransmissions": 3,
+            "out_of_order": 0,
+            "gaps": 1,
+            "first_payload": "HELLO WORLD!",  # contiguous prefix stops at the gap
+        }])
+        self.assertNotIn("http_request", ev["tcp_streams"][0])
+        conv = next(c for c in ev["conversations"] if any(ep.endswith(":50002") for ep in c["endpoints"]))
+        self.assertEqual(conv["stream"], ev["tcp_streams"][0])
+        for other in (analyzer.analyze_pcap(p, engine="raw"),
+                      analyzer._analyze_fallback(str(p), None, None)):
+            self.assertEqual(other["tcp_streams"], ev["tcp_streams"])
+
+    def test_tcp_stream_out_of_order_fills_gap_and_handshake_only_flow(self):
+        pkts = _handshake(sport=49999) + _handshake(sport=50000) + [
+            _tcp_data(seq=3001, payload=b"AAAA"),    # [0,4)
+            _tcp_data(seq=3011, payload=b"CCCC"),    # [10,14): gap [4,10)
+            _tcp_data(seq=3005, payload=b"BBBBBB"),  # late segment fills the gap
+        ]
+        p = self._write("tcp_stream_ooo_gap.pcap", pkts)
+        ev = analyzer.analyze_pcap(p)
+        streams = ev["tcp_streams"]
+        self.assertEqual(len(streams), 2)
+        main = streams[0]
+        self.assertEqual(main, {
+            "endpoints": ["192.168.3.19:50000", "93.184.216.34:443"],
+            "proto": "tcp",
+            "packets": 6,
+            "segments": 3,
+            "bytes": 14,
+            "retransmissions": 0,
+            "out_of_order": 1,
+            "gaps": 0,
+            "first_payload": "AAAABBBBBBCCCC",
+        })
+        # handshake-only TCP flows are still represented, with zero payload metrics
+        self.assertEqual(streams[1], {
+            "endpoints": ["192.168.3.19:49999", "93.184.216.34:443"],
+            "proto": "tcp",
+            "packets": 3,
+            "segments": 0,
+            "bytes": 0,
+            "retransmissions": 0,
+            "out_of_order": 0,
+            "gaps": 0,
+            "first_payload": "",
+        })
+        self.assertNotIn("http_request", streams[1])
+        for other in (analyzer.analyze_pcap(p, engine="raw"),
+                      analyzer._analyze_fallback(str(p), None, None)):
+            self.assertEqual(other["tcp_streams"], streams)
+
+    def test_tcp_streams_sorted_by_bytes_and_capped_at_20(self):
+        pkts = []
+        for i in range(22):
+            sport = 51000 + i
+            pkts += _handshake(sport=sport)
+            pkts.append(_tcp_data(sport=sport, seq=1001, payload=b"z" * (10 * (i + 1))))
+        p = self._write("tcp_streams_top20.pcap", pkts)
+        ev = analyzer.analyze_pcap(p)
+        streams = ev["tcp_streams"]
+        self.assertEqual(len(streams), 20)
+        self.assertEqual([s["bytes"] for s in streams], list(range(220, 20, -10)))
+        self.assertTrue(all(s["packets"] == 4 and s["segments"] == 1 for s in streams))
+        self.assertTrue(all(s["retransmissions"] == 0 and s["out_of_order"] == 0 and s["gaps"] == 0
+                            for s in streams))
+        self.assertIn("192.168.3.19:51021", streams[0]["endpoints"])
+        self.assertIn("192.168.3.19:51002", streams[-1]["endpoints"])
+        flat = {ep for s in streams for ep in s["endpoints"]}
+        self.assertNotIn("192.168.3.19:51000", flat)
+        self.assertNotIn("192.168.3.19:51001", flat)
+        self.assertEqual(analyzer.analyze_pcap(p, engine="raw")["tcp_streams"], streams)
+
+    def test_tls_handshake_metadata_client_and_server_hello(self):
+        ch_payload = _client_hello_full("meta.example.com", versions=(0x0304, 0x0303),
+                                        suites=(0x1301, 0x1302, 0x1303))
+        sh_payload = _server_hello_full(suite=0x1302, selected_version=0x0304)
+        pkts = _handshake(sport=50000) + [
+            _tcp_data(sport=50000, seq=1001, payload=ch_payload),
+            _tcp_data(src="93.184.216.34", dst="192.168.3.19", sport=443, dport=50000,
+                      seq=5001, ack=1001 + len(ch_payload), payload=sh_payload),
+        ] + _pad(2)
+        p = self._write("tls_meta_full.pcap", pkts)
+        ev = analyzer.analyze_pcap(p)
+        tls = ev["tls"]
+        self.assertEqual((tls["client_hellos"], tls["server_hellos"]), (1, 1))
+        self.assertEqual(tls["sni"], ["meta.example.com"])
+        self.assertEqual(tls["handshake_failures"], [])
+        self.assertEqual(tls["alerts"], [])
+        self.assertEqual(tls["client_versions"], ["TLS 1.3", "TLS 1.2"])
+        self.assertEqual(tls["server_versions"], ["TLS 1.3"])
+        # ServerHello selected 0x1302 among client offers -> selected suites win.
+        self.assertEqual(tls["cipher_suites"], ["0x1302"])
+        tcp_conv = next(c for c in ev["conversations"] if any(ep.endswith(":50000") for ep in c["endpoints"]))
+        self.assertEqual(tcp_conv["stream"], ev["tcp_streams"][0])
+        self.assertEqual([f["summary"] for f in tcp_conv["frames"]][3:],
+                         ["TLS ClientHello", "TLS ServerHello"])
+        self.assertEqual(ev["tcp_streams"][0]["bytes"], len(ch_payload) + len(sh_payload))
+        for other in (analyzer.analyze_pcap(p, engine="raw"),
+                      analyzer._analyze_fallback(str(p), None, None)):
+            self.assertEqual(other["tls"], tls)
+            self.assertEqual(other["tcp_streams"], ev["tcp_streams"])
+            self.assertEqual(other["conversations"], ev["conversations"])
+
+    def test_tls_handshake_metadata_legacy_fallbacks(self):
+        # ClientHello without supported_versions: legacy 0x0303 -> TLS 1.2; with no
+        # ServerHello, cipher_suites falls back to the client-offered suites.
+        ch = _client_hello_full("legacy.example.com", versions=None, suites=(0xC02F, 0xC030))
+        p1 = self._write("tls_meta_client_only.pcap",
+                         _handshake(sport=50000) + [_tcp_data(sport=50000, seq=1001, payload=ch)]
+                         + _pad(2))
+        ev1 = analyzer.analyze_pcap(p1)
+        tls1 = ev1["tls"]
+        self.assertEqual(tls1["client_versions"], ["TLS 1.2"])
+        self.assertEqual(tls1["server_versions"], [])
+        self.assertEqual(tls1["cipher_suites"], ["0xC02F", "0xC030"])
+        self.assertEqual(tls1["sni"], ["legacy.example.com"])
+        self.assertEqual(tls1["handshake_failures"][0]["reason"], "client_hello_no_server_hello")
+        self.assertEqual(analyzer.analyze_pcap(p1, engine="raw")["tls"], tls1)
+
+        # ServerHello without supported_versions: legacy version + selected cipher.
+        ch2 = _client_hello_full("tls12.example.com", versions=None, suites=(0xC02F, 0x009C))
+        sh2 = _server_hello_full(suite=0xC02F, selected_version=None, legacy_version=0x0303)
+        p2 = self._write("tls_meta_legacy_server.pcap",
+                         _handshake(sport=50001) + [
+                             _tcp_data(sport=50001, seq=1001, payload=ch2),
+                             _tcp_data(src="93.184.216.34", dst="192.168.3.19", sport=443,
+                                       dport=50001, seq=5001, ack=1001 + len(ch2), payload=sh2),
+                         ] + _pad(2))
+        ev2 = analyzer.analyze_pcap(p2)
+        tls2 = ev2["tls"]
+        self.assertEqual(tls2["client_versions"], ["TLS 1.2"])
+        self.assertEqual(tls2["server_versions"], ["TLS 1.2"])
+        self.assertEqual(tls2["cipher_suites"], ["0xC02F"])
+        self.assertEqual(tls2["handshake_failures"], [])
+        self.assertEqual(analyzer.analyze_pcap(p2, engine="raw")["tls"], tls2)
+        self.assertEqual(analyzer._analyze_fallback(str(p2), None, None)["tls"], tls2)
+
+    def test_tls_metadata_malformed_handshakes_tolerated(self):
+        # Mid-stream (no observed SYN) so the existing handshake-failure heuristic
+        # stays silent; malformed hellos contribute no metadata but raise nothing.
+        bad = [
+            b"\x16\x03\x01\x00\x05\x01\x00",                # truncated ClientHello record
+            b"\x16\x03\x01\xff\xff\x01" + b"\x00" * 40,     # length far beyond payload
+            _server_hello_bytes(),                          # malformed ServerHello body
+            b"\x16\x03\x01\x00\x0a\x01\x00\x00\x06\x03\x03",  # short ClientHello body
+        ]
+        pkts = [_tcp_data(sport=50000, seq=1001 + 1000 * i, payload=payload)
+                for i, payload in enumerate(bad)]
+        p = self._write("tls_meta_malformed.pcap", pkts)
+        ev = analyzer.analyze_pcap(p)
+        tls = ev["tls"]
+        self.assertEqual(tls["client_versions"], [])
+        self.assertEqual(tls["server_versions"], [])
+        self.assertEqual(tls["cipher_suites"], [])
+        self.assertEqual(tls["handshake_failures"], [])
+        ev_raw = analyzer.analyze_pcap(p, engine="raw")
+        self.assertEqual(ev_raw["tls"], tls)
+        self.assertEqual(ev_raw["tcp_streams"], ev["tcp_streams"])
+        self.assertEqual(ev_raw["conversations"], ev["conversations"])
+
+    def test_tls_metadata_empty_without_tls(self):
+        p = self._write("no_tls_meta.pcap", _handshake() + _pad(2))
+        ev = analyzer.analyze_pcap(p)
+        self.assertEqual(ev["tls"]["sni"], [])
+        self.assertEqual(ev["tls"]["handshake_failures"], [])
+        self.assertEqual(ev["tls"]["client_versions"], [])
+        self.assertEqual(ev["tls"]["server_versions"], [])
+        self.assertEqual(ev["tls"]["cipher_suites"], [])
+        for other in (analyzer.analyze_pcap(p, engine="raw"),
+                      analyzer._analyze_fallback(str(p), None, None)):
+            self.assertEqual(other["tls"], ev["tls"])
+
+    def test_new_evidence_fields_engine_parity(self):
+        # One capture exercising DNS frame summaries, a truncated conversation frame
+        # list, out-of-order/HTTP stream reassembly and TLS handshake metadata.
+        parts = b"POST /submit HTTP/1.1\r\nHost: parity.example\r\nContent-Length: 4\r\n\r\nDATA"
+        ch_payload = _client_hello_full("parity.example.com", versions=(0x0304, 0x0303),
+                                        suites=(0x1301, 0x1302))
+        sh_payload = _server_hello_full(suite=0x1302, selected_version=0x0304)
+        pkts = _dns_pair(qname="parity.example.com", id=77, sport=53300)
+        pkts += [Ether() / IP(src="10.9.9.1", dst="10.9.9.2") / UDP(sport=40000, dport=5000)
+                 / Raw(b"x") for _ in range(105)]
+        pkts += _handshake(sport=50000) + [
+            _tcp_data(seq=1001, payload=parts[:20]),
+            _tcp_data(seq=1021, payload=parts[20:]),
+        ]
+        pkts += _handshake(sport=50001) + [
+            _tcp_data(sport=50001, seq=1001, payload=ch_payload),
+            _tcp_data(src="93.184.216.34", dst="192.168.3.19", sport=443, dport=50001,
+                      seq=5001, ack=1001 + len(ch_payload), payload=sh_payload),
+        ]
+        p = self._write("new_fields_parity.pcap", pkts)
+        ev_scapy = analyzer.analyze_pcap(p, engine="scapy")
+        ev_raw = analyzer.analyze_pcap(p, engine="raw")
+        ev_fb = analyzer._analyze_fallback(str(p), None, None)
+        self.assertEqual((ev_scapy["meta"]["engine"], ev_raw["meta"]["engine"],
+                          ev_fb["meta"]["engine"]), ("scapy", "raw", "fallback"))
+        for other in (ev_raw, ev_fb):
+            for key in ("protocols", "conversations", "tcp_streams", "dns", "tcp", "tls",
+                        "icmp", "arp", "experts"):
+                self.assertEqual(other[key], ev_scapy[key], key)
+        trunc = next(c for c in ev_scapy["conversations"]
+                     if any(ep.endswith(":40000") for ep in c["endpoints"]))
+        self.assertEqual((len(trunc["frames"]), trunc["frames_total"], trunc["frames_truncated"]),
+                         (100, 105, True))
+        dns_conv = next(c for c in ev_scapy["conversations"]
+                        if any(ep.endswith(":53300") for ep in c["endpoints"]))
+        self.assertEqual([f["summary"] for f in dns_conv["frames"]],
+                         ["DNS query parity.example.com", "DNS response parity.example.com"])
+        http = next(s for s in ev_scapy["tcp_streams"]
+                    if any(ep.endswith(":50000") for ep in s["endpoints"]))
+        self.assertEqual(http["http_request"], "POST /submit HTTP/1.1")
+        self.assertEqual(http["first_payload"],
+                         r"POST /submit HTTP/1.1\r\nHost: parity.example\r\nContent-Length: 4\r\n\r\nDATA")
+        self.assertEqual(http["bytes"], len(parts))
+        self.assertEqual((http["segments"], http["retransmissions"], http["out_of_order"]),
+                         (2, 0, 0))
+        tls = ev_scapy["tls"]
+        self.assertEqual(tls["sni"], ["parity.example.com"])
+        self.assertEqual(tls["client_versions"], ["TLS 1.3", "TLS 1.2"])
+        self.assertEqual(tls["server_versions"], ["TLS 1.3"])
+        self.assertEqual(tls["cipher_suites"], ["0x1302"])
+        streams_by_key = {tuple(s["endpoints"]): s for s in ev_scapy["tcp_streams"]}
+        for conv in ev_scapy["conversations"]:
+            if conv["proto"] == "tcp":
+                self.assertEqual(conv["stream"], streams_by_key[tuple(conv["endpoints"])])
+            else:
+                self.assertNotIn("stream", conv)
+        # the server-selected cipher proves parsing came from ServerHello (client offered 0x1301/0x1302)
+        self.assertEqual([f["summary"] for f in next(
+            c for c in ev_scapy["conversations"] if any(ep.endswith(":50001") for ep in c["endpoints"])
+        )["frames"]][3:], ["TLS ClientHello", "TLS ServerHello"])
 
 
 if __name__ == "__main__":

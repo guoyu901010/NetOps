@@ -38,7 +38,12 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
-      - name: Run CI pipeline (compile, JSON, tests, coverage, CLI smoke)
+      - name: Run lint and type checks (ruff, mypy)
+        run: |
+          python -m ruff check .
+          python -m mypy
+
+      - name: Run CI pipeline (compile, lint, types, JSON, tests, branch coverage, SBOM, CLI smoke)
         run: pwsh -NoProfile -File scripts/ci.ps1
 
       # Artifact storage is account-wide; a exhausted quota must not fail a green test run.
@@ -68,6 +73,15 @@ jobs:
         with:
           name: doctor-report
           path: artifacts/doctor.json
+          if-no-files-found: warn
+
+      - name: Upload SBOM (CycloneDX)
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-cyclonedx
+          path: artifacts/sbom.cdx.json
           if-no-files-found: warn
 
   build:

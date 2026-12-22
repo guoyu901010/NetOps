@@ -13,7 +13,6 @@ import inspect
 import os
 import subprocess
 import sys
-import threading
 import unittest
 from pathlib import Path
 

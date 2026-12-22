@@ -5,7 +5,6 @@ import re
 from typing import Any
 
 from .common import (
-    allow_contains,
     compact_vlan_tokens,
     parse_static_route_huawei,
 )
