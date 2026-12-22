@@ -747,3 +747,43 @@ NetOps/
 ### 24.6 文档最终提交
 - 本文档与 `NEXT_SESSION.md` 的更新提交为 `9ed94ce`（只含文档，2026-12-22 09:15 +08）→ run [50942879815](https://github.com/guoyu901010/NetOps/actions/runs/50942879815) **success**（两 job）。之后若再改文档，最新 main SHA 以 `git log -1` 为准。
 
+---
+
+## 25. 2026-12-22 上午续：GUI 阈值/硬超时、单侧接口漂移、Pillow 13（用户「开始」后的三件）
+
+用户接上一轮建议说「开始」：① Pillow 升级清告警；② GUI 补齐 CLI 已有参数 + 取消/超时状态；③ 配置漂移报告单侧接口。Lead + 2 teammate（`gui-params` / `drift-sides`，共享任务 task-1 / task-2）；lead 做 Pillow + 文档 + 集成 + CI。
+
+### 25.1 结果总览
+- 测试：**864 tests / 35 files**（855 → 864，+9）。本地 `Ran 864 tests in 71.368s — OK`（0 skip）；`scripts/ci.ps1` exit 0；覆盖率 **81.07%**（line-rate 0.8107；11,846 stmts / 2,243 miss；门槛 75%）。
+- 托管 CI（commit `5962c65`）：run [50952407070](https://github.com/guoyu901010/NetOps/actions/runs/50952407070) **success**（两 job）。test job：`Ran 864 tests in 51.590s — OK (skipped=4)`、`TOTAL 11846 2251 81%`；build job：Pillow 13.0.0 实装、`Ran 864 tests … OK (skipped=4)`、构建 zip/Setup、21 项资产测试 OK。
+- Dependabot 告警 **44 → 1**（Pillow 12.3.0 的 43 个随 13.0.0 关闭）；剩余 1 个是新公告 `GHSA-rr9w-vmjp-9cg9`（Pillow ≤13.0.0，当前无 fixed version）——Pillow 仅构建/截图用，不在 `dist/NetOps` 中。
+- 无新 tag / Release：改动进入 `CHANGELOG.md` `[Unreleased]`（v0.2.0 仍是已发布的 pre-release，含旧行为）；下次发版时需 bump version + 重建 + 新 tag/Release。
+
+### 25.2 Pillow 13（lead）
+- `requirements-build.txt`：`pillow==12.3.0` → `13.0.0`；`.github/dependabot.yml` 移除 pillow 的 major ignore（保留 cryptography ignore，注释更新）。
+- `THIRD_PARTY_NOTICES.md` / `CONTRIBUTING.md` / `netops/README.md` 的 Pillow 版本引用同步 13.0.0。
+- 本地 `pip install pillow==13.0.0` 后 `from PIL import ImageGrab; ImageGrab.grab()` OK（1920x1080）；`pip install -r requirements-dev.txt` 同步 coverage 7.18.0 / PyYAML 6.0.5。
+- Pillow 仍仅 `netops/gui/smoke.py` 截图用；`dist/NetOps/_internal` 无 PIL（未打包）。
+
+### 25.3 配置漂移单侧接口（drift-sides，task-2）
+- `netops/device/analysis.py::intent_diffs`：共同接口比较后追加单侧差异：仅现网 `<实际接口名>: 基线中不存在（仅现网配置）`；仅基线 `<基线接口名>: 现网中不存在（仅基线有）`（两侧各自显示名）。
+- `netops/decide/rules_device.py::_compare_interfaces` 同步单侧接口进 `diffs` 与 `drift_ifs`（`action_params["interfaces"]`），文案与 analysis 一致；仅完全一致时才输出「与基线配置对比一致（比对 N 个接口）」；仅单侧差异也会判「配置漂移」（confidence high / ACT_CONFIG_DRIFT）。
+- 测试：`test_device_drift.py` 改写 `test_single_sided_interfaces_are_reported`，新增 `test_actual_only_interface_triggers_drift_when_common_interfaces_match`、`test_baseline_only_interface_triggers_drift_using_baseline_spelling`；`test_decide.py` 新增 `DeviceDriftDecisionTests.test_single_sided_interfaces_are_reported_as_drift`；`test_expanded_vlan_sets_compare_equal` 的基线补 `Vlan-interface10` 块（并断言 compared=3）。其它 intent 测试未改且通过。
+- 语义注意：以前“只比共同接口”是刻意行为（避免部分基线误报）；现在若基线只写部分接口，会报“仅基线/仅现网”。使用 partial baseline 时需补全基线。
+
+### 25.4 GUI 参数与状态（gui-params，task-1）
+- 抓包页：新增 3 个输入（DNS 慢查询阈值 ms / TCP 建连慢阈值 ms / raw 快速路径最小字节），`var_pcap_dns_slow_ms` / `var_pcap_tcp_slow_ms` / `var_pcap_raw_auto_min_bytes`，默认取 `config.pcap`（回落 DEFAULTS），**仅本次运行生效、不写回 config**；新方法 `_pcap_threshold_options()` 在 Tk 主线程校验（dns/tcp 正数；raw 正整数），`run_pcap_file` 与 `run_capture` 都以 `**thresholds` 传给 `analyze_pcap`；非法输入 `last_error` + messagebox 并中止（`silent_errors` 时不弹窗）。
+- 设备页：新增「整批硬超时（秒）」输入 `var_online_hard_timeout` + `online_hard_timeout_entry`（留空/0 不限，可小数）；新方法 `_online_hard_timeout_value()`（负/非数字/非有限 → 中文 ValueError）；`_run_online_batch` 解析后传 `hard_timeout_s=` 给 `analyze_inventory`，运行中 `_set_online_controls` 禁用并在结束/失败恢复该输入。
+- presenters：`batch_row_values` → `已取消` / `硬超时`（先于 error→`分析失败`）；`batch_row_tag` → warn；`batch_item_decision` → diagnosis `已取消`/`硬超时`，evidence 前缀「采集未完成（…）：…」；`batch_item_summary_text` → 「采集未完成：已取消/硬超时（…）」（不再显示“分析失败”或伪造合规结论）。
+- GUI 拆分守卫：EXPECTED_METHODS 110→112（`DeviceMixin._online_hard_timeout_value`、`PcapMixin._pcap_threshold_options`）；`gui_split_baseline.json` 更新 8 个方法哈希；`pages_pcap.py` 584→658 行、`pages_device.py` 569→607 行（均 <700）。
+- 测试（test_gui_headless.py 53→59，+6）：`test_pcap_threshold_inputs_defaults_and_validation`、`test_pcap_thresholds_forwarded_to_analyze_pcap`、`test_pcap_threshold_invalid_input_aborts_without_analyzing`、`test_device_online_hard_timeout_input_validation_and_forwarding`、`test_device_online_batch_hard_timeout_marks_timed_out_rows`（真实 analyze_inventory + 卡住 collector，0.5s 硬超时 → 行「硬超时」/warn/详情）、`test_batch_cancelled_and_timed_out_row_states`；既有 `test_device_online_batch_cancel_button_stops_waiting` 期望随新行为更新（取消行 → 已取消/warn/详情）。
+- 文档：README / netops/README / docs/ARCHITECTURE.md（单侧接口、112 方法、864 测试、覆盖率）/ packaging/使用说明.txt（GUI 阈值/硬超时/单侧接口/取消超时行）/ CHANGELOG `[Unreleased]`（Added/Changed/Security）同步。
+
+### 25.5 仍待 / 后续
+- 真机联调、SignPath（暂缓）、公开受信签名同 §24.5。
+- 剩余 1 个 Pillow advisory（暂无修复版本；仅构建期依赖，不在发行包）。
+- 上轮建议中本轮未做的：定时巡检脚本随包、趋势 GUI 天数/trigger 去重、逐帧查看器、TCP 重组/TLS 解密、SNMPv3、自动更新等。
+- 文档最终提交（本轮）：见 §25.6。
+
+### 25.6 文档最终提交
+- 本轮代码提交 `5962c65` → CI run [50952407070](https://github.com/guoyu901010/NetOps/actions/runs/50952407070) success；本文档与 NEXT_SESSION 的更新提交在其后（只含文档）。最新 main SHA 以 `git log -1` 为准。

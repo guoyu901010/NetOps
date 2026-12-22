@@ -1,72 +1,63 @@
-# NetOps 新会话交接（2026-12-22 09:15 Asia/Shanghai）
+# NetOps 新会话交接（2026-12-22 10:25 Asia/Shanghai）
 
-> **新会话先读这一页。** 完整历史/细节在 [HANDOVER.md](HANDOVER.md)（重点 §24：2026-12-22 v0.2.0 pre-release 发布；§23：0.2.0 加固；§22：MIT 开源 / SignPath 准备）；SignPath 申请答案草稿在 [packaging/SIGNPATH.md](packaging/SIGNPATH.md)。
-> 上一轮用户确认（2026-12-22）：**SignPath 暂不提交；现在发 v0.2.0 pre-release（自签 dev cert、内部评估）；LICENSE 版权人改为 © 2026 NetOps；真机联调暂不安排；Dependabot PR #5 发完 0.2.0 再处理**。这几项已完成，见 §1/§3。
+> **新会话先读这一页。** 完整历史/细节在 [HANDOVER.md](HANDOVER.md)（重点 §25：2026-12-22 上午续——GUI 阈值/硬超时、单侧接口漂移、Pillow 13；§24：v0.2.0 pre-release 发布；§23：0.2.0 加固；§22：MIT 开源 / SignPath 准备）；SignPath 申请答案草稿在 [packaging/SIGNPATH.md](packaging/SIGNPATH.md)。
+> 上一轮用户确认（2026-12-22）：SignPath 暂不提交；发 v0.2.0 pre-release；LICENSE 版权人 © 2026 NetOps；真机联调暂不安排；PR #5 发完再处理。随后用户对建议说「开始」→ 本轮三件已做完（见 §3）。
 
 ## 1. 一句话状态
 
-- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。`main` 在写此页时为 **`3e4f6e5`**（v0.2.0 发布 commit `fcc7979` + Dependabot PR #5 squash `3e4f6e5`）；写此页后已提交只含交接文档的 commit `9ed94ce`（CI run [50942879815](https://github.com/guoyu901010/NetOps/actions/runs/50942879815) success）；之后若再改文档，最新 SHA 以 `git log -1` 为准。
-- **v0.2.0 已发布为 GitHub pre-release**（2026-12-22 09:03 +08；release id `492086417`）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0>；tag `v0.2.0`（annotated，tag object `db0bc36`）→ commit `fcc7979`。**自签 dev cert（CN=NetOps Local Code Signing，本机 Valid），内部评估用，非公开受信。**
-- 发布资产（API digest 与本地一致）：
-  - `NetOps-v0.2.0-win64.zip` **33,766,844 B** / SHA256 `569c4bd32020bee2c5d2018b4fe6aa9c7c0732297969c79c6db5e5ac24b4d155`；zip 1407 entries
-  - `NetOps-Setup.exe` **29,782,952 B** / SHA256 `bc5ef2ebcd316e6104392bb4ec61c4cb28421fc5f71c8ce43b63d1f809ecd7b6`
-  - `SHA256SUMS.txt` 175 B；`LICENSE` 1,063 B
-  - zip 解压 `NetOps.exe --selftest` → 8/8 ok；`NetOpsCLI.exe --version` → `netops 0.2.0`；`NetOps.exe` 8,585,888 B / `NetOpsCLI.exe` 8,359,184 B；FileVersion 0.2.0.0；三 exe Authenticode Valid。
-- **LICENSE 版权人已改为 `© 2026 NetOps`**（原 guoyu901010；GitHub owner/URL 不变；README/netops README/使用说明/SIGNPATH 同步）。
-- 测试：**855 tests / 35 files**；本地全量 OK（0 skip，含安装器产物测试）、覆盖率 80.49%。托管 CI：main `9ed94ce`（文档）→ [50942879815](https://github.com/guoyu901010/NetOps/actions/runs/50942879815) **success**；main `3e4f6e5`（PR #5 合并后）→ [50941917558](https://github.com/guoyu901010/NetOps/actions/runs/50941917558) **success**；tag `v0.2.0` → [50940367195](https://github.com/guoyu901010/NetOps/actions/runs/50940367195) **success**；发布 commit `fcc7979` main → [50939861762](https://github.com/guoyu901010/NetOps/actions/runs/50939861762) **success**。
-- **Dependabot PR #5 已合并**：coverage 7.18.0 / PyYAML 6.0.5 / bcrypt 5.1.0 / zstandard 0.26.0；PR CI [50941274824](https://github.com/guoyu901010/NetOps/actions/runs/50941274824) success → squash merge `3e4f6e5` → main CI success；`test_engineering_assets` 的 PyYAML 断言已改成接受任意 6.x patch pin。dependabot 分支已删。
-- **SignPath 申请：尚未提交；用户 2026-12-22 决定暂缓。真机联调：未做 / 未安排。**
-- 旧的 0.2.0 候选哈希 `5a11bb40…` / `3e192908…` 已被上面新哈希取代（因为 LICENSE / 使用说明内容变了）。
+- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。`main` 在写此页时为 **`5962c65`**（本轮改进：GUI 阈值/硬超时、单侧接口漂移、Pillow 13）；写此页后会再提交只含交接文档的 commit，最新 SHA 以 `git log -1` 为准。工作树干净。
+- **本轮改进（`[Unreleased]`，未发版）**：**864 tests / 35 files**（855 → 864，+9）；本地 864 OK（0 skip）、覆盖率 **81.07%**（line-rate 0.8107；11,846 stmts / 2,243 miss）；本地 `scripts/ci.ps1` exit 0。托管 CI `5962c65` → [run 50952407070](https://github.com/guoyu901010/NetOps/actions/runs/50952407070) **success**（test `Ran 864 — OK (skipped=4)`、`TOTAL 11846 2251 81%`；build Pillow 13.0.0 + 21 项资产测试 OK）。
+- **v0.2.0 仍是已发布 pre-release**（2026-12-22 09:03 +08；release id `492086417`；tag `v0.2.0` → `fcc7979`；<https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0>）；资产未动：zip 33,766,844 B / sha256 `569c4bd3…b4d155`、Setup 29,782,952 B / sha256 `bc5ef2eb…ecd7b6`。**注意 v0.2.0 不含本轮改进**（按 fcc7979 构建）。
+- LICENSE 版权人 © 2026 NetOps（GitHub owner/URL 仍 guoyu901010）；**SignPath 暂缓未提交；真机联调未做**。
+- Dependabot 告警 **44 → 1**：Pillow 12.3.0 的 43 个随 13.0.0 关闭；剩 1 个为新公告 `GHSA-rr9w-vmjp-9cg9`（Pillow ≤13.0.0，暂无 fixed version）——Pillow 仅构建/截图用、不在 `dist/NetOps`。
+- 旧 0.2.0 候选哈希 `5a11bb40…` / `3e192908…` 已被 `569c4bd3…` / `bc5ef2eb…` 取代（v0.2.0 发布时因 LICENSE/使用说明变化）。
 
-## 2. 待确认 / 待办（没有阻塞项）
+## 2. 待确认 / 待办（没有阻塞项；需要时再问用户）
 
-本轮 5 个确认项用户都已回答并完成。后续候选（未排期，需要时再问用户）：
-1. **SignPath（已暂缓）**：如要恢复申请——先按条款在 README 首页 + Release 页补 “Code signing policy” 章节（正文 “Free code signing provided by SignPath.io, certificate by SignPath Foundation”、团队角色、隐私声明；清单见 `packaging/SIGNPATH.md` §5 第 0 步），再向用户要联系邮箱、First/Last Name 与 Terms/CoC 同意；申请表 <https://signpath.org/apply>（HubSpot 嵌入，需浏览器）。通过后接 SignPath GitHub App + 签名 workflow（目前 `release.yml` 的 SIGNPATH_* secrets 未配置）。
-2. **公开受信任正式发布**：v0.2.0 是自签 pre-release；正式对外仍需商业/组织证书或 SignPath 通过后重建发布。
-3. **真机联调**（用户 2026-12-22 确认继续留到最后）：真实 SSH/SNMP/多厂家设备；未做，不要假装做了。
-4. 后续大功能（未做）：SNMPv3/USM、TCP 重组/TLS 解密、逐帧查看器、自动更新、GUI 阈值输入、真实鼠标级 GUI 验收；`CODE_OF_CONDUCT.md` 未加。
-5. 旧 `v0.1.0` Release 资产（自签旧构建）保留未替换。
-6. Dependabot 提示 43 个 vulnerability alerts（5 critical / 24 high / 14 moderate），本轮未逐项核对/处理：<https://github.com/guoyu901010/NetOps/security/dependabot>。
-7. 本轮没有重跑安装器 silent install/uninstall 冒烟（只做了 zip 解压 selftest 8/8、哈希/签名核对、21 项安装器/签名/工程资产测试）。
+1. **是否发下一版（0.2.1）**：本轮改动只在 `[Unreleased]`；发版需 bump `netops/__init__.py::__version__`（同步 `packaging/NetOps.iss` / `build_cli.ps1` / `delivery.py` fallback 等）→ 重建（~3 min，新哈希）→ tag → GitHub Release（当前 `release.yml` 仍无签名 secrets，本地自签路线同 §24）。
+2. **SignPath（暂缓）**：恢复前按 `packaging/SIGNPATH.md` §5 第 0 步补 “Code signing policy” 章节（README 首页 + Release 页 + 角色 + 隐私声明），再向用户要邮箱/姓名与 Terms/CoC 同意；表单 <https://signpath.org/apply>。
+3. **真机联调**（未安排，用户说留到最后）；**公开受信正式发布**（需商业/组织证书或 SignPath 通过后重建）。
+4. 上轮建议中**本轮没做**的：定时巡检脚本随包、趋势 GUI 天数/trigger 去重、逐帧查看器、TCP 重组/TLS 解密、SNMPv3、自动更新、真实鼠标级 GUI 验收、CODE_OF_CONDUCT。
+5. 剩余 1 个 Pillow advisory（无修复版本；仅构建期依赖，不在发行包）。
+6. `v0.1.0` 旧 Release 资产未替换；本轮未重跑安装器 silent install/uninstall 冒烟。
 
-## 3. 本轮（2026-12-22 上午）做了什么 — 摘要
+## 3. 本轮（2026-12-22 上午续）做了什么 — 摘要
 
-- 用户确认后：commit `fcc7979`（LICENSE © 2026 NetOps；README/netops README/使用说明/SIGNPATH 同步；README 指向 v0.2.0 Release + 资产清单；CHANGELOG `[0.2.0] - 2026-12-22` 已发布 pre-release 说明；SIGNPATH 状态暂缓 + §5 第 0 步 checklist）。
-- 从 `fcc7979` 本地重建：`pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1`（自动发现 dev cert）→ 855 tests OK → PyInstaller → CLI → 签 exe → zip → Inno Setup 6.7.3 → 签 Setup → SHA256SUMS；新哈希见 §1；zip 解压 selftest 8/8；CLI 0.2.0；构建后全量 855 OK（0 skip）。
-- push main `fcc7979` → CI [50939861762](https://github.com/guoyu901010/NetOps/actions/runs/50939861762) success；push tag `v0.2.0` → CI [50940367195](https://github.com/guoyu901010/NetOps/actions/runs/50940367195) success；创建 GitHub Release v0.2.0（pre-release，id 492086417；name `NetOps v0.2.0 (pre-release, dev-signed)`）并上传 4 个资产，API digest 校验一致。
-- Dependabot PR #5：rebase 到 main + 放宽 PyYAML 断言 → PR CI [50941274824](https://github.com/guoyu901010/NetOps/actions/runs/50941274824) success → squash merge `3e4f6e5` → main CI [50941917558](https://github.com/guoyu901010/NetOps/actions/runs/50941917558) success → 删 dependabot 分支；`[Unreleased]` CHANGELOG 记一条。
-- 文档更新：HANDOVER §24、本页、README/netops README CI 结果与依赖 pin、CHANGELOG `[Unreleased]`。
+Lead + 2 teammate（`gui-params` / `drift-sides`，共享 task-1 / task-2）；lead 做 Pillow + 文档 + 集成 + CI。
+- **Pillow 13（lead）**：`requirements-build.txt` pillow 12.3.0 → 13.0.0；`.github/dependabot.yml` 移除 pillow major ignore（保留 cryptography）；`THIRD_PARTY_NOTICES.md` / `CONTRIBUTING.md` / `netops/README.md` 版本同步；本地 pip 验证 `ImageGrab.grab()` OK。
+- **配置漂移单侧接口（task-2）**：`analysis.intent_diffs` 追加：`<实际接口名>: 基线中不存在（仅现网配置）` / `<基线接口名>: 现网中不存在（仅基线有）`；`decide/rules_device.py::_compare_interfaces` 同步进 `diffs` 与 `action_params["interfaces"]`；仅单侧差异也判配置漂移（confidence high / ACT_CONFIG_DRIFT）。测试：`test_device_drift.py` 改写 `test_single_sided_interfaces_are_reported` + 新增 2 项；`test_decide.py` 新增 `DeviceDriftDecisionTests.test_single_sided_interfaces_are_reported_as_drift`。语义变化：以前只比共同接口；现在 partial baseline（缺接口）会报单侧差异。
+- **GUI（task-1）**：
+  - 抓包页 3 个阈值输入 `var_pcap_dns_slow_ms` / `var_pcap_tcp_slow_ms` / `var_pcap_raw_auto_min_bytes`（默认取 `config.pcap`，仅本次运行生效、不写回 config）；`_pcap_threshold_options()` 校验后传给 `analyze_pcap(..., **thresholds)`（`run_pcap_file` 与 `run_capture`）。
+  - 设备页「整批硬超时（秒）」输入 `var_online_hard_timeout` + `_online_hard_timeout_value()`（留空/0=不限，可小数；非法中止）；`_run_online_batch` 传 `hard_timeout_s=` 给 `analyze_inventory`；运行中禁用/恢复输入。
+  - `presenters`：`batch_row_values` → `已取消` / `硬超时`；`batch_row_tag` → warn；`batch_item_decision` diagnosis → `已取消`/`硬超时` + evidence「采集未完成（…）：…」；`batch_item_summary_text` → 「采集未完成：已取消/硬超时（…）」。
+  - GUI 守卫：EXPECTED_METHODS **110 → 112**（`DeviceMixin._online_hard_timeout_value`、`PcapMixin._pcap_threshold_options`）；`gui_split_baseline.json` 更新 8 个方法哈希；`pages_pcap.py` 584→658 行、`pages_device.py` 569→607 行。
+  - 测试：`test_gui_headless.py` 53→59（+6：pcap 阈值默认/校验/传递、硬超时校验/传递/端到端硬超时行状态、取消/超时行状态）；既有取消用例期望随新行为更新。
+- **文档**：`CHANGELOG.md` `[Unreleased]`（Added/Changed/Security）、README / netops README（864 测试、覆盖率、CI、特性描述）、`docs/ARCHITECTURE.md`（单侧接口、112 方法）、`packaging/使用说明.txt`（GUI 阈值/硬超时/单侧接口/取消超时行）、HANDOVER §25。
 
 ## 4. 未做 / 已知限制（不要误称已完成）
 
-- 真机联调未做；SignPath 申请未提交（暂缓）；无公开受信签名（v0.2.0 pre-release 是自签 dev cert）；没有正式版 Release（只有 pre-release）。
-- 本轮未重跑安装器 silent install/uninstall 冒烟；未逐项处理 43 个 Dependabot vulnerability alerts；v0.1.0 旧资产未替换。
-- 文档里的 HISTORICAL 段落（HANDOVER §22/§23 等）仍写 © 2026 guoyu901010 —— 那是历史记录，最新版权人为 © 2026 NetOps（LICENSE）。
-- 历史清洗/匿名化状态同 §23（不要恢复已删数据；`netops/logs/` 等 ignored）。
+- **本轮没有重建 dist、没有新 tag/Release**：v0.2.0 资产仍是 `fcc7979` 构建（不含本轮改进）；本轮改动只在 main / `[Unreleased]`。
+- GUI 抓包阈值仅本次运行生效（不写回 config）；GUI 硬超时仍是整批总预算（非单设备），线程不能强杀（daemon 弃置）仍在。
+- GUI 硬超时的非法输入 messagebox 不遵守 `silent_errors`（沿 pages_device 既有 inventory/busy 风格）；抓包阈值校验遵守 `silent_errors`。
+- 真机联调、SignPath、公开受信签名、自动更新未做；剩余 1 个 Pillow advisory 无 fix。
+- 历史段落里的旧状态（HANDOVER §6/§22/§23 的 855 tests、GUI 固定 workers、只比共同接口等）是历史记录，不要当现状。
 
 ## 5. 关键文件 / 命令 / 环境
 
-- 工作目录：`C:\Users\guoyu\lobsterai\NetOps`；Python 3.13：`C:\Users\guoyu\AppData\Local\Programs\Python\Python313\python.exe`。
-- 全量测试：`python -m unittest discover -s netops/tests -t .`（本地 ~60–120 s）。
-- 本地 CI：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`。
-- 重建：`pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1`（约 3 min；自动发现本机 dev cert；`-NoSign` 跳过签名）。重建后哈希会变，发布前记得同步 Release 资产/文档。
-- 签名验证：`Get-AuthenticodeSignature dist\NetOps\NetOps.exe,dist\NetOps\NetOpsCLI.exe,dist\NetOps-Setup.exe` → 本机 Valid（CN=NetOps Local Code Signing）。
-- 文档：`HANDOVER.md` §24（本轮）/ §23（0.2.0 加固）/ §22（MIT+SignPath）；`packaging/SIGNPATH.md`（状态=暂缓 + §5 第 0 步 checklist）；`packaging/CERTIFICATES.md`；`packaging/SCHEDULING.md`；`CHANGELOG.md`。
-- GitHub：无 gh CLI；token 用 GCM：`git credential fill`（protocol=https, host=github.com；不打印/不写 token）；API header `Authorization: Bearer <token>`；账号 `guoyu901010`。Release id `492086417`；tag `v0.2.0`。
-- GitHub Release API：`POST /repos/guoyu901010/NetOps/releases`（`prerelease=true`/`draft=false`）+ `POST <upload_url>?name=...`（上传 zip/Setup/SHA256SUMS/LICENSE；响应带 `digest: sha256:...` 可核对）。`dist/`、`build/`、`artifacts/`、`netops/logs/` 全部 gitignored。
-- 分支保护：required checks `Tests and coverage (Windows, Python 3.13)`、`Build and installer (Windows, Python 3.13)`（strict；enforce_admins=false）。push main 直接推可（admin），但需等 CI 绿后做 tag/release。建议流程：改 → push main → 等 CI → tag push → 等 tag CI → 建 Release。
-- 本机 ignored 数据：`netops/logs/pcap/real-sample.pcapng`、`netops/logs/archive/`、截图 `netops/logs/gui-desktop-*.png`。
+- 工作目录：`C:\Users\guoyu\lobsterai\NetOps`；Python 3.13：`C:\Users\guoyu\AppData\Local\Programs\Python\Python313\python.exe`。本地已装 coverage 7.18.0 / PyYAML 6.0.5 / Pillow 13.0.0 / scapy 2.8.0 / pywin32 312。
+- 全量测试：`python -m unittest discover -s netops/tests -t .`（本地 ~60–72 s）；本地 CI：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（~2.5 min）。
+- 重建：`pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1`（~3 min；自动发现 dev cert；`-NoSign` 跳过签名）。重建后哈希会变，发布前记得同步 Release 资产/文档。
+- 修改 GUI 方法：必须同步 `netops/tests/test_gui_split.py::EXPECTED_METHODS`（现在 **112**）与 `netops/tests/fixtures/gui_split_baseline.json` 中对应方法的 AST sha256（算法见 `test_gui_split._method_dumps`）；页面 ≤700 行。
+- 漂移语义：`analysis.intent_diffs` 与 `decide/rules_device.py::_compare_interfaces` 两处必须一致；`intent_diffs` 还用于 `config_problems` / `config_overview`。
+- GitHub：无 gh CLI；token 用 GCM：`git credential fill`（protocol=https, host=github.com；不打印/不写 token）；API header `Authorization: Bearer <token>`；账号 `guoyu901010`。v0.2.0 release id `492086417`；tag `v0.2.0` → `fcc7979`。
+- 分支保护：required checks `Tests and coverage (Windows, Python 3.13)`、`Build and installer (Windows, Python 3.13)`（strict；enforce_admins=false）。流程：改 → push main → 等 CI → tag push → 等 tag CI → 建 Release。
+- `dist/`、`build/`、`artifacts/`、`netops/logs/` 全部 gitignored。本机 ignored 数据：`netops/logs/pcap/real-sample.pcapng`、`netops/logs/archive/`、截图 `netops/logs/gui-desktop-*.png`。
 
 ## 6. 本轮踩坑（避免重复）
 
-- `ask_user_question` 在 `run_code` 默认 120 s 超时；第一次问 5 个确认项超时被取消 → 用 `run_code` 的 `timeoutMs: 600000` 重新问成功。以后向用户提问时给 `run_code` 设大 timeout。
-- `git add -A` 把 `.tmp_session_inspect.py` 临时文件带进 commit → 已 `git rm --cached` 并 amend（未 push 前）。用临时文件后记得删，别 `git add -A`。
-- 版本 0.2.0 不变时 build_dist.ps1 的 chicken-and-egg 不存在（老 dist 就是 0.2.0）；但 LICENSE/使用说明变化会让 zip/Setup 哈希变化 → 必须用新哈希。
-- Dependabot PR 的 CI 失败只因 `test_engineering_assets` 硬编码 `PyYAML==6.0.3`；已改为正则 `^6\.\d+\.\d+$`。以后 Dependabot minor/patch 组应该能过（其他硬编码 pin 目前只剩 scapy 2.8.0）。
-- 修改 dependabot 分支要先 `git fetch origin dependabot/...`，rebase 到 main，再 `git push --force-with-lease origin <local>:dependabot/...`；PR 是 strict 保护，必须 rebase 到最新 main 才能 merge。
-- 托管 CI 日志可用 API `GET /repos/.../actions/jobs/<job_id>/logs` 下载（`%TEMP%\netops-ci-logs`）。
-- 写文档时 HANDOVER 是 CRLF；`tools.edit` 混合换行也能匹配（已验证）。
-
-## 7. 可直接对用户说的确认语
-
-「v0.2.0 已发布为 pre-release（tag + GitHub Release，zip/Setup/SHA256SUMS/LICENSE 已上传，哈希核对一致；托管 CI 绿；855 测试通过）。SignPath 暂缓未提交、真机联调未安排；Dependabot PR #5 已合并、CI 绿。下一步要我做什么？」
+- 共享任务权限：drift 需要同时改 `netops/decide/rules_device.py` 与 `netops/tests/test_decide.py`（不在原 task-2 scope）→ 用 `team_task_update(action="edit", write_scopes=...)` 扩 scope 后继续；规则里 `_compare_interfaces` 与 `analysis.intent_diffs` 是两套实现，改漂移要同步两处。
+- GUI 改动后别忘了 `test_gui_split` 的总数断言（这次 110→112）与基线哈希；`gui_split_baseline.json` 用 LF 归一（git 会规范）。
+- Pillow 13 安装后需重装 `requirements-dev.txt` 让 coverage 7.18.0 / PyYAML 6.0.5 对齐；Dependabot 仍剩 1 个 pillow advisory（无 fix），不要宣称清零。
+- 本轮 `HANDOVER.md` 指向 `NEXT_SESSION.md` 的旧版本号/旧哈希都是历史，v0.2.0 发布信息仍以 §24 为准。
+- `ask_user_question` 在 `run_code` 默认 120 s 超时：要设 `timeoutMs: 600000`（上轮经验）。
+- `git add -A` 别把临时文件带进 commit；`git diff --check` 可用于确认。
