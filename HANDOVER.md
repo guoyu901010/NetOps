@@ -702,3 +702,48 @@ NetOps/
 
 ### 23.12 新测试文件/数量
 - `test_security_hardening.py` 31、`test_scheduled_tasks.py` 34、`test_engineering_assets.py` 29、`test_online_batch.py` 55、`test_snmp.py` 109、pcap 三模块 79、`test_ops_integration.py` 12、`test_gui_headless.py` 53、`test_gui_split.py` 9；其它同前；总计 855 / 35 files。
+
+---
+
+## 24. 2026-12-22 上午：v0.2.0 pre-release 发布（用户确认后）
+
+用户通过问答确认（2026-12-22）：① SignPath 申请 **暂不提交**；② **现在发 v0.2.0 pre-release（自签 dev cert、内部评估）**，从当前 HEAD 重建后发布；③ LICENSE 版权人改为 **`© 2026 NetOps`**（原 guoyu901010；GitHub owner / URL 不变）；④ 真机联调暂不安排；⑤ Dependabot PR #5 先不动，发完 0.2.0 再处理（本轮发布后已合并，见 24.4）。
+
+### 24.1 Release 提交
+- commit `fcc7979`（annotated tag `v0.2.0` → 它；tag object `db0bc36`）：`LICENSE` → `Copyright (c) 2026 NetOps`；`README.md` / `netops/README.md` / `packaging/使用说明.txt` / `packaging/SIGNPATH.md` 的 © 同步；`README.md` 预构建链接指向 v0.2.0 Release + 资产清单；`CHANGELOG.md` `[0.2.0] - 2026-12-22`（已发布 pre-release 的说明；Unreleased 比较基线改为 v0.2.0）；`packaging/SIGNPATH.md` 状态 → 维护者决定暂缓 + §5 第 0 步「提交前必须补齐 Code signing policy」清单。
+- `README.md` 签名现状更新：SignPath 申请尚未提交（暂缓）；v0.2.0 pre-release 仍为自签开发证书、内部评估用。
+
+### 24.2 重建与验证（2026-12-22 08:51–08:56）
+- 从 `fcc7979` 执行 `pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1`（自动发现本机 dev cert，thumb E25017A5…）：`Ran 855 tests in 62.393s — OK` → PyInstaller → CLI → 签 NetOps.exe/NetOpsCLI.exe → zip → Inno Setup 6.7.3 → 签 Setup → SHA256SUMS；exit 0。
+- 新产物（与之前 0.2.0 候选 `5a11bb40…` / `3e192908…` 不同，因 LICENSE/使用说明内容变化）：
+  - `dist/NetOps-v0.2.0-win64.zip` **33,766,844 B** / SHA256 `569c4bd32020bee2c5d2018b4fe6aa9c7c0732297969c79c6db5e5ac24b4d155`；zip entries **1407**
+  - `dist/NetOps-Setup.exe` **29,782,952 B** / SHA256 `bc5ef2ebcd316e6104392bb4ec61c4cb28421fc5f71c8ce43b63d1f809ecd7b6`
+  - `dist/SHA256SUMS.txt` 175 B（两行，与上面一致）；zip 内 `LICENSE` = `Copyright (c) 2026 NetOps`、`使用说明.txt` 版权行同步；含 `dev-signing/`、`licenses/scapy-GPL-2.0.txt`
+  - `NetOps.exe` 8,585,888 B / `NetOpsCLI.exe` 8,359,184 B；FileVersion 0.2.0.0；三 exe Authenticode **Valid**（CN=NetOps Local Code Signing）
+  - 从 zip 解压到临时目录跑 `NetOps.exe --selftest` → 8/8 ok；`NetOpsCLI.exe --version` → `netops 0.2.0`
+  - 构建后重跑全量：`Ran 855 tests in 60.822s — OK`（0 skip；含安装器产物测试）
+- 托管 CI（push main `fcc7979`）：run [50939861762](https://github.com/guoyu901010/NetOps/actions/runs/50939861762) **success**（两 job）
+- tag `v0.2.0` push → run [50940367195](https://github.com/guoyu901010/NetOps/actions/runs/50940367195) **success**（两 job）；test job `Ran 855 tests … OK (skipped=4)`、`TOTAL 11718 2294 80%`；build job 实装 Inno 6.7.3 构建 + 21 项资产测试 OK。
+
+### 24.3 GitHub Release v0.2.0（pre-release）
+- 发布时间 2026-12-22 09:03 (+08)；release id `492086417`；<https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0>；`prerelease=true, draft=false`；name `NetOps v0.2.0 (pre-release, dev-signed)`。
+- 资产（API 返回 size + sha256 digest 与本地一致）：`NetOps-v0.2.0-win64.zip` 33,766,844 / `NetOps-Setup.exe` 29,782,952 / `SHA256SUMS.txt` 175 / `LICENSE` 1,063。
+- Release notes：亮点、SHA-256、验证（855 tests、CI、selftest、zip entries）、代码签名说明（自签 dev cert、非公开受信、SignPath 暂缓）、真机联调未做等。
+- `v0.1.0` 资产未动；pre-release 不作为 Latest。
+
+### 24.4 Dependabot PR #5（发布后处理，已合并）
+- PR #5（python-minor-patch 组：coverage 7.18.0 / PyYAML 6.0.5 / bcrypt 5.1.0 / zstandard 0.26.0）原 CI 失败原因：`test_engineering_assets` 硬编码 `PyYAML == 6.0.3`。
+- 处理：PR 分支 rebase 到 main（`fcc7979`）→ 把断言改为 `assertRegex(pins.get("pyyaml", ""), r"^6\.\d+\.\d+$")`（接受任意 6.x patch pin）→ 推回 dependabot 分支（`e16f6c4`）→ PR CI run [50941274824](https://github.com/guoyu901010/NetOps/actions/runs/50941274824) **success** → API squash merge（merge commit `3e4f6e5`）→ 删除 dependabot 分支。
+- merge 后 main CI run [50941917558](https://github.com/guoyu901010/NetOps/actions/runs/50941917558) **success**（两 job；新依赖下 855 测试 + build 通过）。
+- 本地 main 已 fast-forward 到 `3e4f6e5`；`requirements-dev.txt` / `requirements-build.txt` 已是新 pin；CHANGELOG `[Unreleased]` 记一条。
+
+### 24.5 仍待 / 后续
+- **SignPath：未提交**（2026-12-22 用户决定暂缓）。恢复前按 `packaging/SIGNPATH.md` §5 第 0 步补齐 “Code signing policy” 章节（README 首页 + Release 页 + 角色 + 隐私声明），并重新向用户要联系邮箱、姓名与 Terms/CoC 同意；表单 <https://signpath.org/apply>（HubSpot 嵌入，需浏览器）。
+- **真机联调：未安排**（用户 2026-12-22 确认继续留到最后）。
+- v0.2.0 是自签 pre-release（内部评估）；公开受信任正式发布仍需商业/组织证书或 SignPath 通过后重建。
+- 本轮未重跑安装器 silent install/uninstall 冒烟（只做 zip 解压 selftest 8/8、哈希/签名核对、21 项资产测试）；v0.1.0 旧资产未替换。
+- Dependabot 仍提示 43 个 vulnerability alerts（5 critical / 24 high / 14 moderate）；本轮未逐项核对/处理。
+
+### 24.6 文档最终提交
+- 本文档与 `NEXT_SESSION.md` 的更新提交在 `3e4f6e5` 之后（只含文档），最新 main SHA 以 `git log -1` 为准；提交后 main CI 见 GitHub Actions。
+

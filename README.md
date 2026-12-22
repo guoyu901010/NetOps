@@ -65,6 +65,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
   - `Build and installer`：安装 Inno Setup 6.7.3 → `build_dist.ps1 -NoSign` → 校验 zip/Setup/哈希 → 运行安装器产物测试；
   - 另有手动 `.github/workflows/release.yml`（`workflow_dispatch`：tag/version/publish/prerelease；有 `SIGN_PFX_BASE64`+`SIGN_PFX_PASSWORD` secrets 时走 PFX 签名，否则 unsigned；`publish=true` 才创建 Release，且拒绝覆盖 `v0.1.0`）。
   - **托管实跑（2026-12-21，commit 321ab6c）**：[run 50813310134](https://github.com/guoyu901010/NetOps/actions/runs/50813310134) **success**——`Ran 855 tests — OK (skipped=4)`（runner 环境相关跳过）；build job 实装 Inno 6.7.3、构建 zip/Setup、校验哈希并跑 21 项安装器/签名/工程测试通过；test job coverage `TOTAL 11718 2294 80%`、阈值通过。
+  - **v0.2.0 发布实跑（2026-12-22）**：发布 commit `fcc7979` → [run 50939861762](https://github.com/guoyu901010/NetOps/actions/runs/50939861762) **success**；tag `v0.2.0` → [run 50940367195](https://github.com/guoyu901010/NetOps/actions/runs/50940367195) **success**（test job `Ran 855 tests — OK (skipped=4)`、`TOTAL 11718 2294 80%`；build job 21 项资产测试 OK）；合并 Dependabot PR #5 后 main `3e4f6e5` → [run 50941917558](https://github.com/guoyu901010/NetOps/actions/runs/50941917558) **success**。
   - 分支保护要求上述两个 check 通过（strict）；secret scanning / push protection / Dependabot 已启用；详 [`HANDOVER.md`](HANDOVER.md) §23.10。
 
 ## 代码签名现状（重要）

@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases are published on the
 [GitHub Releases page](https://github.com/guoyu901010/NetOps/releases).
 
+## [Unreleased]
+
+### Changed
+
+- Grouped Dependabot dependency bump (PR #5, after the v0.2.0 release): `coverage` 7.18.0,
+  `PyYAML` 6.0.5, `bcrypt` 5.1.0, `zstandard` 0.26.0. The requirements test now accepts any
+  PyYAML 6.x patch pin instead of hard-coding 6.0.3.
+
 ## [0.2.0] - 2026-12-22
 
 > Hardening, unattended operation, CI/release automation and open-source community docs. Published
