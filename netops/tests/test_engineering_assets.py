@@ -445,7 +445,9 @@ class RequirementsDevTests(unittest.TestCase):
     def test_requirements_dev_pins_expected_runtime_and_test_tools(self):
         pins = _requirement_pins()
         self.assertEqual(pins.get("scapy"), "2.8.0")
-        self.assertEqual(pins.get("pyyaml"), "6.0.3")
+        # PyYAML is in Dependabot's grouped minor/patch updates: accept any 6.x patch release
+        # instead of hard-coding one patch version (hard-coding made the grouped PR fail CI).
+        self.assertRegex(pins.get("pyyaml", ""), r"^6\.\d+\.\d+$", pins.get("pyyaml"))
         coverage_parts = pins.get("coverage", "").split(".")
         self.assertGreaterEqual(len(coverage_parts), 2)
         self.assertTrue(all(part.isdigit() for part in coverage_parts), pins.get("coverage"))
