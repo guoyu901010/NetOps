@@ -406,6 +406,22 @@ class ScheduledAssetTests(unittest.TestCase):
         ):
             self.assertIn(token, text, "SCHEDULING.md missing topic/token %r" % (token,))
 
+    def test_scheduling_doc_matches_packaged_layout(self):
+        text = _read(SCHEDULING_DOC)
+        for token in (
+            "scripts\\netops_scheduled_check.ps1",
+            "scripts\\register_netops_scheduled_task.ps1",
+            "scripts\\unregister_netops_scheduled_task.ps1",
+            "dist\\NetOps\\scripts\\",
+            "dist\\NetOps\\SCHEDULING.md",
+            "%LOCALAPPDATA%\\Programs\\NetOps\\scripts\\",
+            "%LOCALAPPDATA%\\Programs\\NetOps\\SCHEDULING.md",
+            "绿色 zip", "安装器", "内置",
+        ):
+            self.assertIn(token, text, "SCHEDULING.md missing packaged-layout token %r" % (token,))
+        for stale in ("未内置", "脚本未内置"):
+            self.assertNotIn(stale, text, "SCHEDULING.md still says scripts are not shipped: %r" % stale)
+
 
 # ---------------------------------------------------------------------------
 # PowerShell AST parsing (pwsh 7 and Windows PowerShell 5.1)
@@ -530,6 +546,27 @@ class CheckScriptDryRunTests(unittest.TestCase):
         for path, existed in before.items():
             if not existed:
                 self.assertFalse(path.exists(), "DryRun created default scheduled dir %s" % path)
+
+    def test_dryrun_from_packaged_scripts_layout_discovers_bundled_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td).resolve() / "NetOps"
+            bundled = app / "scripts"
+            bundled.mkdir(parents=True)
+            check = bundled / "netops_scheduled_check.ps1"
+            shutil.copy2(CHECK_SCRIPT, check)
+            # Packaged layout (<app>\scripts\check.ps1 next to <app>\NetOpsCLI.exe).
+            # -DryRun only checks that the bundled console exe exists; it never runs it.
+            (app / "NetOpsCLI.exe").write_bytes(b"MZ")
+            cfg, logs, inv = _write_config(app)
+            out = app / "netops" / "logs" / "scheduled"
+            proc = _run_ps(check, "-ConfigPath", cfg, "-DryRun", cwd=app)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            text = proc.stdout
+            self.assertIn("DRY RUN", text)
+            self.assertIn("CLI           : [exe] " + str(app / "NetOpsCLI.exe"), text)
+            self.assertIn("Workspace     : " + str(app), text)
+            self.assertIn("OutDir        : " + str(out), text)
+            self.assertFalse(out.exists(), "DryRun must not write into the packaged layout")
 
     def test_dryrun_missing_cli_path_fails_and_writes_nothing(self):
         with tempfile.TemporaryDirectory() as td:

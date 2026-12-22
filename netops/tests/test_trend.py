@@ -1,7 +1,9 @@
 """Tests for netops.trend: inspection trend / period comparison over incident logs."""
 from __future__ import annotations
 
+import contextlib
 import datetime
+import io
 import json
 import tempfile
 import unittest
@@ -47,7 +49,7 @@ class TrendTestCase(unittest.TestCase):
         self.incidents.mkdir(parents=True)
         self._counter = 0
 
-    def add(self, ts, diagnosis="正常", *, name=None, payload=None):
+    def add(self, ts, diagnosis="正常", *, name=None, payload=None, trigger="test"):
         self._counter += 1
         path = self.incidents / (name or f"20261220-{self._counter:06d}.json")
         if payload is not None:
@@ -57,7 +59,7 @@ class TrendTestCase(unittest.TestCase):
                 "schema": "netops.incident.v1",
                 "id": path.stem,
                 "ts": ts,
-                "trigger": "test",
+                "trigger": trigger,
                 "evidence": {},
             }
             if diagnosis is not None:
@@ -80,6 +82,7 @@ class EmptyAndSchemaTests(TrendTestCase):
         self.assertEqual(SCHEMA, "netops.trend.v1")
         self.assertEqual(t["schema"], SCHEMA)
         self.assertEqual(t["days"], 7)
+        self.assertIs(t["exclude_retests"], False)
         self.assertEqual(t["window"], {"start": "2026-12-14", "end": "2026-12-20"})
         self.assertEqual(t["previous_window"], {"start": "2026-12-07", "end": "2026-12-13"})
         self.assertEqual(t["current"], {"total": 0, "normal": 0, "abnormal": 0})
@@ -99,7 +102,7 @@ class EmptyAndSchemaTests(TrendTestCase):
         self.assertEqual(
             set(t.keys()),
             {
-                "schema", "generated", "days", "window", "current", "previous",
+                "schema", "generated", "days", "exclude_retests", "window", "current", "previous",
                 "delta_abnormal", "trend", "total", "normal", "abnormal",
                 "abnormal_rate", "per_day", "top_diagnoses", "previous_window",
             },
@@ -416,6 +419,181 @@ class ToleranceTests(TrendTestCase):
         self.assertEqual(DEFAULT_DAYS, 7)
 
 
+class ExcludeRetestsTests(TrendTestCase):
+    def test_exclude_retests_skips_current_previous_and_top_diagnoses(self):
+        # Current window: one ordinary normal record + retest records only.
+        self.add(_local_ts(20), "正常", trigger="test")
+        self.add(_local_ts(20), "DNS 解析失败", trigger="retest")
+        self.add(_local_ts(20), "正常", trigger="retest")
+        self.add(_local_ts(14), "TCP 握手无响应", trigger="retest")
+        for _ in range(6):
+            self.add(_local_ts(18), "TLS 握手失败", trigger="retest")
+        # Previous window: one ordinary abnormal + one ordinary normal + retests.
+        self.add(_local_ts(10), "DNS 解析失败", trigger="test")
+        self.add(_local_ts(10), "DNS 解析失败", trigger="retest")
+        self.add(_local_ts(7), "正常", trigger="retest")
+        self.add(_local_ts(13), "正常", trigger="test")
+
+        default = build_trend(self.logs, now=NOW)
+        self.assertIs(default["exclude_retests"], False)
+        self.assertEqual(default["current"], {"total": 10, "normal": 2, "abnormal": 8})
+        self.assertEqual(default["previous"], {"total": 4, "normal": 2, "abnormal": 2})
+        self.assertEqual(default["delta_abnormal"], 6)
+        self.assertEqual(default["trend"], "up")
+        self.assertEqual(
+            [(row["date"], row["total"], row["normal"], row["abnormal"]) for row in default["per_day"]],
+            [
+                ("2026-12-14", 1, 0, 1),
+                ("2026-12-15", 0, 0, 0),
+                ("2026-12-16", 0, 0, 0),
+                ("2026-12-17", 0, 0, 0),
+                ("2026-12-18", 6, 0, 6),
+                ("2026-12-19", 0, 0, 0),
+                ("2026-12-20", 3, 2, 1),
+            ],
+        )
+        self.assertEqual(
+            default["top_diagnoses"],
+            [
+                {"diagnosis": "TLS 握手失败", "count": 6},
+                {"diagnosis": "正常", "count": 2},
+                {"diagnosis": "DNS 解析失败", "count": 1},
+                {"diagnosis": "TCP 握手无响应", "count": 1},
+            ],
+        )
+
+        excluded = build_trend(self.logs, now=NOW, exclude_retests=True)
+        self.assertIs(excluded["exclude_retests"], True)
+        self.assertEqual(excluded["current"], {"total": 1, "normal": 1, "abnormal": 0})
+        self.assertEqual(excluded["previous"], {"total": 2, "normal": 1, "abnormal": 1})
+        self.assertEqual(excluded["total"], 1)
+        self.assertEqual(excluded["normal"], 1)
+        self.assertEqual(excluded["abnormal"], 0)
+        self.assertEqual(excluded["abnormal_rate"], 0.0)
+        self.assertEqual(excluded["delta_abnormal"], -1)
+        self.assertEqual(excluded["trend"], "down")
+        self.assertEqual(
+            [(row["date"], row["total"], row["normal"], row["abnormal"]) for row in excluded["per_day"]],
+            [
+                ("2026-12-14", 0, 0, 0),
+                ("2026-12-15", 0, 0, 0),
+                ("2026-12-16", 0, 0, 0),
+                ("2026-12-17", 0, 0, 0),
+                ("2026-12-18", 0, 0, 0),
+                ("2026-12-19", 0, 0, 0),
+                ("2026-12-20", 1, 1, 0),
+            ],
+        )
+        self.assertEqual(excluded["top_diagnoses"], [{"diagnosis": "正常", "count": 1}])
+        self.assertEqual(sum(row["total"] for row in excluded["per_day"]), excluded["current"]["total"])
+
+    def test_exclude_retests_without_retests_matches_default(self):
+        self.add(_local_ts(20), "正常", trigger="test")
+        self.add(_local_ts(20), "DNS 解析失败", trigger="gui-home")
+        self.add_raw("no-trigger.json", json.dumps(
+            {"ts": _local_ts(20), "decision": {"diagnosis": "DNS 解析失败"}}, ensure_ascii=False))
+        self.add(_local_ts(10), "正常", trigger="test")
+        self.add(_local_ts(11), "TLS 握手失败", trigger="scheduled")
+        self.add(_local_ts(12), "DNS 解析失败", trigger="gui-rollback")
+
+        default = build_trend(self.logs, now=NOW)
+        excluded = build_trend(self.logs, now=NOW, exclude_retests=True)
+        self.assertEqual(default["current"]["total"], 3)
+        self.assertEqual(default["previous"]["total"], 3)
+        self.assertEqual(excluded["current"]["total"], 3)
+        self.assertEqual(excluded["previous"]["total"], 3)
+        self.assertIs(default["exclude_retests"], False)
+        self.assertIs(excluded["exclude_retests"], True)
+        a = dict(default)
+        b = dict(excluded)
+        a.pop("exclude_retests")
+        b.pop("exclude_retests")
+        self.assertEqual(a, b)
+
+    def test_exclude_retests_respects_days_clamp(self):
+        old_day = NOW.date() - datetime.timedelta(days=80)
+        old_ts = datetime.datetime(old_day.year, old_day.month, old_day.day, 10, 0, 0).astimezone().isoformat(
+            timespec="seconds")
+        self.add(_local_ts(20), "正常", trigger="test")
+        self.add(_local_ts(20), "DNS 解析失败", trigger="retest")
+        self.add(old_ts, "正常", trigger="test")
+        self.add(old_ts, "DNS 解析失败", trigger="retest")
+
+        low = build_trend(self.logs, days=0, now=NOW, exclude_retests=True)
+        self.assertEqual(low["days"], MIN_DAYS)
+        self.assertEqual(len(low["per_day"]), 1)
+        self.assertEqual(low["current"], {"total": 1, "normal": 1, "abnormal": 0})
+        self.assertEqual(low["top_diagnoses"], [{"diagnosis": "正常", "count": 1}])
+
+        high = build_trend(self.logs, days=10 ** 6, now=NOW, exclude_retests=True)
+        self.assertEqual(high["days"], MAX_DAYS)
+        self.assertEqual(len(high["per_day"]), 90)
+        self.assertEqual(high["current"], {"total": 2, "normal": 2, "abnormal": 0})
+        self.assertEqual(high["top_diagnoses"], [{"diagnosis": "正常", "count": 2}])
+        self.assertEqual(sum(row["total"] for row in high["per_day"]), 2)
+
+        high_all = build_trend(self.logs, days=999, now=NOW)
+        self.assertEqual(high_all["days"], MAX_DAYS)
+        self.assertEqual(high_all["current"], {"total": 4, "normal": 2, "abnormal": 2})
+        self.assertEqual(sum(row["total"] for row in high_all["per_day"]), 4)
+
+    def test_summary_text_marks_exclude_retests(self):
+        self.add(_local_ts(20), "正常", trigger="test")
+        self.add(_local_ts(20), "DNS 解析失败", trigger="retest")
+        default = build_trend(self.logs, now=NOW)
+        excluded = build_trend(self.logs, now=NOW, exclude_retests=True)
+        self.assertEqual(
+            trend_summary_text(default),
+            "近 7 天巡检 2 条：正常 1、异常 1（50.0%）；上期无基线；主要问题：DNS 解析失败 1。",
+        )
+        self.assertEqual(
+            trend_summary_text(excluded),
+            "近 7 天巡检 1 条（不含复测）：正常 1、异常 0（0.0%）；上期无基线。",
+        )
+        empty = build_trend(self.root / "missing-logs", days=3, now=NOW, exclude_retests=True)
+        self.assertEqual(trend_summary_text(empty), "近 3 天暂无巡检记录（不含复测）。")
+
+
+class TrendCliTests(TrendTestCase):
+    def _run_cli(self, *argv):
+        from netops import cli
+
+        cfg = self.root / "cfg.json"
+        cfg.write_text(json.dumps({"paths": {"logs_dir": str(self.logs)}}, ensure_ascii=False), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rc = cli.main(["--config", str(cfg), *argv])
+        return rc, out.getvalue()
+
+    def test_cli_trend_exclude_retests_flag(self):
+        ts = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        self.add(ts, "正常", trigger="test")
+        self.add(ts, "DNS 解析失败", trigger="retest")
+
+        rc, out = self._run_cli("trend", "--days", "7")
+        self.assertEqual(rc, 0)
+        default = json.loads(out)
+        self.assertIs(default["exclude_retests"], False)
+        self.assertEqual(default["current"], {"total": 2, "normal": 1, "abnormal": 1})
+        self.assertIn("近 7 天巡检 2 条", default["summary_text"])
+        self.assertNotIn("不含复测", default["summary_text"])
+
+        rc, out = self._run_cli("trend", "--days", "7", "--exclude-retests")
+        self.assertEqual(rc, 0)
+        excluded = json.loads(out)
+        self.assertIs(excluded["exclude_retests"], True)
+        self.assertEqual(excluded["current"], {"total": 1, "normal": 1, "abnormal": 0})
+        self.assertEqual(excluded["top_diagnoses"], [{"diagnosis": "正常", "count": 1}])
+        self.assertIn("近 7 天巡检 1 条（不含复测）", excluded["summary_text"])
+        self.assertEqual(excluded["summary_text"], trend_summary_text(excluded))
+
+        # An explicit --out still receives the same filtered result.
+        out_file = self.root / "trend-out.json"
+        rc, out = self._run_cli("trend", "--days", "7", "--exclude-retests", "--out", str(out_file))
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out_file.read_text(encoding="utf-8")), json.loads(out))
+
+
 class ClockTests(TrendTestCase):
     def test_now_none_uses_real_local_clock(self):
         before = datetime.datetime.now().astimezone().date()
@@ -646,4 +824,3 @@ class SummaryTextTests(TrendTestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

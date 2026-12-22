@@ -115,7 +115,7 @@ function Find-Python {
 
 function New-CliVersionInfo {
     param([string]$Path)
-    $version = '0.2.0'
+    $version = '0.2.1'
     if (Test-Path -LiteralPath $initFile -PathType Leaf) {
         $match = Select-String -LiteralPath $initFile -Pattern '__version__\s*=\s*["''"'']([^"''"'']+)["''"'']' | Select-Object -First 1
         if ($match -and $match.Matches.Count -gt 0) { $version = $match.Matches[0].Groups[1].Value }

@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-22
+
+> Follow-up usability / accuracy round after the v0.2.0 pre-release: GUI pcap thresholds and
+> batch hard timeout, single-sided configuration drift, Pillow 13, trend window / exclude-retests
+> options, scheduled-check scripts shipped with the package, and a code of conduct. Published as a
+> GitHub pre-release; Windows binaries remain signed with the project's self-signed development
+> certificate (`CN=NetOps Local Code Signing`, internal evaluation — not publicly trusted).
+
 ### Added
 
 - GUI inputs for the pcap thresholds (`dns_slow_ms`, `tcp_slow_ms`, `raw_auto_min_bytes`) on the
@@ -16,6 +24,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   only; not persisted back to config).
 - GUI input for the online-batch hard timeout ("整批硬超时（秒）", blank or 0 = unlimited),
   passed to `analyze_inventory(..., hard_timeout_s=...)` and disabled while a batch is running.
+- Trend: `build_trend(..., exclude_retests=True)` / `netops trend --exclude-retests` exclude
+  `trigger="retest"` records from both windows, per-day buckets and top diagnoses. The history page
+  can choose the trend window (7 / 14 / 30 / 90 days) and toggle "不含复测".
+- Unattended scheduled-check scripts (`scripts/netops_scheduled_check.ps1`,
+  `register_netops_scheduled_task.ps1`, `unregister_netops_scheduled_task.ps1`) and `SCHEDULING.md`
+  now ship inside the portable zip and installer (`scripts\` + `SCHEDULING.md` in the app dir).
+- `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), linked from README / CONTRIBUTING.
 
 ### Changed
 
@@ -33,8 +48,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Security
 
 - Build-only `Pillow` pin bumped 12.3.0 → 13.0.0 (used by GUI screenshot/smoke tooling; not
-  bundled in `dist/NetOps`), clearing the Dependabot advisory alerts; the Dependabot
-  major-version ignore for Pillow was removed.
+  bundled in `dist/NetOps`), closing 43 of the 44 Dependabot alerts. One newer Pillow advisory
+  (`GHSA-rr9w-vmjp-9cg9`, affected ≤13.0.0) has no fixed release yet; the Dependabot major-version
+  ignore for Pillow was removed.
 
 ## [0.2.0] - 2026-12-22
 
@@ -152,6 +168,7 @@ signature. Source is released under the MIT License.
   version control; SNMP community strings are not written to evidence. The prebuilt packages use a
   self-signed development certificate and must not be presented as publicly trusted releases.
 
-[Unreleased]: https://github.com/guoyu901010/NetOps/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/guoyu901010/NetOps/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/guoyu901010/NetOps/releases/tag/v0.2.1
 [0.2.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0
 [0.1.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.1.0

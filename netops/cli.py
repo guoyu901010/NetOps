@@ -433,7 +433,11 @@ def cmd_trend(args, cfg) -> int:
     """Inspection trend: last N days vs previous period from incident history."""
     from .trend import build_trend, trend_summary_text
     logs = resolve_path(cfg["paths"]["logs_dir"])
-    res = dict(build_trend(logs, days=getattr(args, "days", 7)))
+    res = dict(build_trend(
+        logs,
+        days=getattr(args, "days", 7),
+        exclude_retests=bool(getattr(args, "exclude_retests", False)),
+    ))
     res["summary_text"] = trend_summary_text(res)
     if getattr(args, "out", None):
         out = Path(args.out)
@@ -651,8 +655,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--out", default=None)
     c.set_defaults(func=cmd_online_batch)
 
-    c = sub.add_parser("trend", help="inspection trend: last N days vs previous period from incident history")
-    c.add_argument("--days", type=int, default=7)
+    c = sub.add_parser("trend", help="inspection trend: last N days vs previous period from incident history (optionally excluding retests)")
+    c.add_argument("--days", type=int, default=7, help="window length in days (1..90, default 7)")
+    c.add_argument("--exclude-retests", action="store_true",
+                   help="exclude retest records (trigger=retest) from both windows, per-day buckets and top diagnoses")
     c.add_argument("--out", default=None)
     c.set_defaults(func=cmd_trend)
 

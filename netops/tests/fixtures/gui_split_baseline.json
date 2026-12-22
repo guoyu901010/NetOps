@@ -74,7 +74,7 @@
   },
   "HistoryMixin": {
    "_add_hist_note": "9f8f571ebc72cb73ef50b71d0b1ea8c3876ac1685d6218c559fa250353a229f4",
-   "_build_history": "5f5e67ffcd25d0523cfb359069ff20ee6dc93e897c92113c2836a87d2a2f782a",
+   "_build_history": "8bd06dfbd4c9aabf9c6c8b7838ee73356f009d3e11e2b0dd0e47e309e7198ff0",
    "_copy_hist_summary": "5c4e9b8d5ae8897cbc8bb786e63020f906cf4c518cff8cd26a515d17a3d513b5",
    "_export_hist_bundle": "1928ee1073959290d471570a46a2ebaa10927e2c8717e2ae1a80ca463a10cc4a",
    "_export_hist_report": "05d2cf3b7826c998670bf527c8d88f73909d5b2af859c9e6b09005d862bba568",
@@ -83,7 +83,7 @@
    "_on_history_select": "b41209b0bd0045b995b03e7424dd4753e754a7b5d6efbbe52e1c376a1ad92dff",
    "_open_logs_dir": "2b9b7fdda0a1edb2bcc3bca947c5208c27ffe9b5865ce54bfd19c8962356868c",
    "_open_reports_dir": "8010c82947bb0f8e8b4ef373e3ffdb4f74b9e975405e1e2790948b3bc199df2c",
-   "_refresh_trend_label": "1bbbb6280fb5f798c44b52acc34dc9e4e69e8d4d4b3a41d6eca5d9e8b0d3cdcf",
+   "_refresh_trend_label": "9c55ac1aa50f49f7a219ccd33eded559b75f40f307d9721fdd3d2e8743c43241",
    "_retest_hist": "7dd6e56f8120b99cb3ef60e475be6b6e109255086b1e27cba87266a8254b6e9a",
    "_rollback_hist": "f5df1779da2cefaf8ec6f9f4dce892957908465bf0ad740c7dd14463fac05070",
    "_selected_history": "add8584bad0f8c22416716ebcbca4b1305a08797e07a3f1c6a6e2825e5da5d6f",

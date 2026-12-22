@@ -12,7 +12,7 @@ from ..audit import append_audit, now_iso
 from . import presenters
 from .presenters import CONF_ZH
 from .widgets import (
-    BG, BORDER, CARD, FG, FONT, MUTED, _btn, _incident_files,
+    BG, BORDER, CARD, FG, FONT, MUTED, _btn, _check, _incident_files,
 )
 
 
@@ -47,9 +47,22 @@ class HistoryMixin:
         _btn(bar3, "导出诊断包(ZIP)", self._export_hist_bundle, kind="ghost").pack(side="left")
         _btn(bar3, "复制摘要", self._copy_hist_summary, kind="ghost").pack(side="left", padx=8)
 
+        trend_bar = tk.Frame(page, bg=BG)
+        trend_bar.pack(fill="x", padx=26, pady=(0, 6))
+        tk.Label(trend_bar, text="趋势窗口：", font=FONT, bg=BG, fg=MUTED).pack(side="left", padx=(0, 6))
+        self.var_hist_trend_days = tk.StringVar(value="7")
+        self.hist_trend_days_cb = ttk.Combobox(
+            trend_bar, textvariable=self.var_hist_trend_days,
+            values=("7", "14", "30", "90"), width=5, state="readonly")
+        self.hist_trend_days_cb.pack(side="left", padx=(0, 12))
+        self.var_hist_trend_exclude_retests = tk.BooleanVar(value=False)
+        self.hist_trend_exclude_chk = _check(trend_bar, "不含复测", self.var_hist_trend_exclude_retests)
+        self.hist_trend_exclude_chk.pack(side="left")
         self.hist_trend_lbl = tk.Label(page, text="巡检趋势：—", font=FONT, bg=BG, fg=MUTED,
                                        anchor="w", justify="left", wraplength=1000)
         self.hist_trend_lbl.pack(fill="x", padx=26, pady=(0, 8))
+        self.var_hist_trend_days.trace_add("write", lambda *_: self._refresh_trend_label())
+        self.var_hist_trend_exclude_retests.trace_add("write", lambda *_: self._refresh_trend_label())
 
         cols = ("time", "diag", "conf", "action", "status")
         self.hist_tree = ttk.Treeview(page, columns=cols, show="headings", height=9)
@@ -180,8 +193,17 @@ class HistoryMixin:
         logs = logs if logs is not None else self._logs_dir()
         text = "巡检趋势：—"
         try:
-            from ..trend import build_trend, trend_summary_text
-            trend = build_trend(logs, days=7)
+            from ..trend import DEFAULT_DAYS, MAX_DAYS, MIN_DAYS, build_trend, trend_summary_text
+            days_var = getattr(self, "var_hist_trend_days", None)
+            raw_days = days_var.get() if days_var is not None else DEFAULT_DAYS
+            try:
+                days = int(str(raw_days).strip())
+            except (TypeError, ValueError, OverflowError):
+                days = DEFAULT_DAYS
+            days = max(MIN_DAYS, min(MAX_DAYS, days))
+            exclude_var = getattr(self, "var_hist_trend_exclude_retests", None)
+            exclude_retests = bool(exclude_var.get()) if exclude_var is not None else False
+            trend = build_trend(logs, days=days, exclude_retests=exclude_retests)
             summary = str(trend_summary_text(trend) or "").strip()
             if summary:
                 text = "巡检趋势：" + summary

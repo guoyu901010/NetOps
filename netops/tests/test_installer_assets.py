@@ -199,6 +199,25 @@ class InstallerScriptTests(unittest.TestCase):
         # Nothing else is bundled (in particular no Npcap installer / PyInstaller build dir).
         self.assertEqual(len(files), 2, files)
 
+    def test_scheduled_inspection_assets_are_not_excluded_from_installer_payload(self):
+        # build_dist.ps1 places the three scheduled scripts under dist\NetOps\scripts\
+        # with SCHEDULING.md at the app root; the recursive payload below must carry
+        # them into %LOCALAPPDATA%\Programs\NetOps (and must not add any new exclude).
+        files = _entries(_sections(_read(ISS_PATH)).get("files", []))
+        payload = [entry for entry in files if entry.get("source") == r"..\dist\NetOps\*"]
+        self.assertEqual(len(payload), 1, "expected exactly one dist\\NetOps payload entry")
+        flags = payload[0].get("flags", "").split()
+        for flag in ("recursesubdirs", "createallsubdirs"):
+            self.assertIn(flag, flags)
+        excludes = {item.strip() for item in payload[0].get("excludes", "").split(",") if item.strip()}
+        for name in (
+            "netops_scheduled_check.ps1",
+            "register_netops_scheduled_task.ps1",
+            "unregister_netops_scheduled_task.ps1",
+            "SCHEDULING.md",
+        ):
+            self.assertNotIn(name, excludes, "installer payload must not exclude %s" % name)
+
     def test_tasks_icons_and_postinstall_run(self):
         sections = _sections(_read(ISS_PATH))
         tasks = {entry.get("name"): entry for entry in _entries(sections.get("tasks", []))}

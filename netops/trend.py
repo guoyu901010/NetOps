@@ -145,7 +145,13 @@ def _diagnosis_of(incident: dict[str, Any]) -> str:
 # ---------------------------- public API ----------------------------
 
 
-def build_trend(logs_dir: str | Path, days: int = DEFAULT_DAYS, *, now: _dt.datetime | None = None) -> dict[str, Any]:
+def build_trend(
+    logs_dir: str | Path,
+    days: int = DEFAULT_DAYS,
+    *,
+    now: _dt.datetime | None = None,
+    exclude_retests: bool = False,
+) -> dict[str, Any]:
     """Build a ``netops.trend.v1`` comparison of the last *days* calendar days.
 
     Parameters
@@ -156,11 +162,15 @@ def build_trend(logs_dir: str | Path, days: int = DEFAULT_DAYS, *, now: _dt.date
         Window length; coerced to an int and clamped to 1..90 (default 7).
     now:
         Optional clock injection for deterministic tests; naive values are local.
+    exclude_retests:
+        When true, skip incidents whose ``trigger`` is ``"retest"`` from both
+        windows, per-day buckets and top-diagnosis counts.
 
     Missing ``incidents/`` directory, unreadable/invalid JSON files, non-object
     JSON, missing/invalid ``ts`` and ``*.meta.json`` sidecars are skipped.
     """
     days = _clamp_days(days)
+    exclude_retests = bool(exclude_retests)
     local_now = _coerce_now(now)
     end = local_now.date()
     start = end - _dt.timedelta(days=days - 1)
@@ -183,6 +193,8 @@ def build_trend(logs_dir: str | Path, days: int = DEFAULT_DAYS, *, now: _dt.date
     inc_dir = Path(logs_dir) / "incidents"
     if inc_dir.is_dir():
         for incident in _iter_incidents(inc_dir):
+            if exclude_retests and incident.get("trigger") == "retest":
+                continue
             day = _incident_local_date(incident.get("ts"))
             if day is None:
                 continue
@@ -228,6 +240,7 @@ def build_trend(logs_dir: str | Path, days: int = DEFAULT_DAYS, *, now: _dt.date
         "schema": SCHEMA,
         "generated": local_now.isoformat(timespec="seconds"),
         "days": days,
+        "exclude_retests": exclude_retests,
         "window": {"start": start.isoformat(), "end": end.isoformat()},
         "current": current,
         "previous": previous,
@@ -280,11 +293,14 @@ def trend_summary_text(trend: dict) -> str:
     Empty current window → ``近 7 天暂无巡检记录。``; when the previous window has
     no incidents the baseline reads ``上期无基线``. Malformed/partial trend dicts
     never raise: missing numbers are treated as 0 and missing keys are ignored.
+    When ``exclude_retests`` is true a ``（不含复测）`` marker is appended to the
+    window description.
     """
     if not isinstance(trend, dict):
         return "巡检趋势数据不可用。"
 
     days = _summary_days(trend)
+    suffix = "（不含复测）" if trend.get("exclude_retests") else ""
     current = _as_dict(trend.get("current"))
     previous = _as_dict(trend.get("previous"))
 
@@ -298,7 +314,7 @@ def trend_summary_text(trend: dict) -> str:
     normal = _cur("normal")
     abnormal = _cur("abnormal")
     if total == 0:
-        return f"近 {days} 天暂无巡检记录。"
+        return f"近 {days} 天暂无巡检记录{suffix}。"
 
     rate = trend.get("abnormal_rate")
     if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate < 0:
@@ -307,7 +323,7 @@ def trend_summary_text(trend: dict) -> str:
         rate = rate / 100.0  # tolerate a percentage already expressed as 0..100
     rate_text = f"{rate * 100:.1f}%"
 
-    head = f"近 {days} 天巡检 {total} 条：正常 {normal}、异常 {abnormal}（{rate_text}）"
+    head = f"近 {days} 天巡检 {total} 条{suffix}：正常 {normal}、异常 {abnormal}（{rate_text}）"
 
     prev_total = max(0, _as_int(previous.get("total"), 0))
     prev_abnormal = max(0, _as_int(previous.get("abnormal"), 0))

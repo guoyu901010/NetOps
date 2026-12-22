@@ -1,9 +1,11 @@
 # NetOps 无人值守定时巡检（Windows 任务计划）
 
-> 适用范围：NetOps v0.1.0（2026-12-21）。脚本位于仓库 **`scripts\`**：
+> 适用范围：NetOps v0.2.1+（2026-12-22）。三个脚本位于仓库 **`scripts\`**，并随绿色 zip 与安装器分发：
 > `netops_scheduled_check.ps1`（无 GUI 检查）、`register_netops_scheduled_task.ps1`（注册任务）、
-> `unregister_netops_scheduled_task.ps1`（注销任务）。脚本只读、无界面，不依赖 Tk/GUI。
-> 本文档中的命令默认在仓库根目录执行；安装版路径替换为 `%LOCALAPPDATA%\Programs\NetOps` 即可。
+> `unregister_netops_scheduled_task.ps1`（注销任务）；本说明 `SCHEDULING.md` 也随包提供。
+> 脚本只读、无界面，不依赖 Tk/GUI。
+> 本文档中的命令默认在仓库根目录执行；绿色版在解压后的 `dist\NetOps` 目录、安装版在
+> `%LOCALAPPDATA%\Programs\NetOps` 目录执行（脚本都位于其 `scripts\` 子目录）。
 
 ---
 
@@ -36,7 +38,7 @@ Windows PowerShell 进程，用 **同一套只读 CLI** 完成检查：
 
 - Windows 10/11，**当前用户**能创建自己的计划任务（无需管理员）。
 - CLI 二选一：
-  - **打包版 `NetOpsCLI.exe`**（推荐）：`dist\NetOps\NetOpsCLI.exe`（仓库绿色版）或
+  - **打包版 `NetOpsCLI.exe`**（推荐）：绿色版解压目录 `dist\NetOps\NetOpsCLI.exe`，或
     `%LOCALAPPDATA%\Programs\NetOps\NetOpsCLI.exe`（安装版）；**不需要 Python**。
   - **源码模式**：仓库内 `python -m netops`（需要 Python 3.10+ 在 `PATH` 上，或设置环境变量
     `NETOPS_PYTHON` 指向真实 `python.exe`；不依赖 GUI/scapy）。
@@ -44,10 +46,16 @@ Windows PowerShell 进程，用 **同一套只读 CLI** 完成检查：
   `netops\inventory.json`（不存在则自动跳过 online-batch，不影响端点体检）。
 - PowerShell 脚本是 **ASCII-only**，Windows PowerShell 5.1 与 PowerShell 7 都能解析/运行；
   注册出的计划任务用系统自带的 **Windows PowerShell 5.1**（`powershell.exe`）作为宿主。
-- **发行包说明**：当前 `dist\NetOps` / 安装器未内置 `scripts\` 这三个脚本。可以把
-  `scripts\netops_scheduled_check.ps1`、`scripts\register_netops_scheduled_task.ps1`、
-  `scripts\unregister_netops_scheduled_task.ps1` 复制到一个稳定目录（例如
-  `%LOCALAPPDATA%\Programs\NetOps\scripts\`），或直接从仓库的 `scripts\` 运行注册脚本。
+- **发行包说明（绿色 zip / 安装器）**：两者现在都内置以下 4 个文件（仅这 3 个脚本，不含仓库
+  `scripts\` 里的其它构建/维护脚本）：
+  - `scripts\netops_scheduled_check.ps1`
+  - `scripts\register_netops_scheduled_task.ps1`
+  - `scripts\unregister_netops_scheduled_task.ps1`
+  - `SCHEDULING.md`（程序目录根下）
+  绿色版位于解压目录 `dist\NetOps\scripts\` 与 `dist\NetOps\SCHEDULING.md`；安装后位于
+  `%LOCALAPPDATA%\Programs\NetOps\scripts\` 与 `%LOCALAPPDATA%\Programs\NetOps\SCHEDULING.md`。
+  无需再从仓库复制脚本。检查脚本在 `<程序目录>\scripts\` 时，`$PSScriptRoot` 的父目录就是
+  `<程序目录>`，会自动发现同目录的 `NetOpsCLI.exe`（见下方“CLI 自动发现顺序”）。
   注册脚本会把**绝对路径**写进任务，所以注册后不要移动/删除脚本与 CLI。
 
 ### CLI 自动发现顺序（`netops_scheduled_check.ps1`）
@@ -71,7 +79,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\netops_schedul
 
 ## 3. 快速开始（注册 / 立即跑一次 / 查询 / 注销）
 
-在仓库根目录（或复制后的 `scripts\` 目录）执行；建议使用 **`powershell.exe`（Windows PowerShell 5.1）**
+在仓库根目录、绿色版解压目录（`dist\NetOps`）或安装目录（`%LOCALAPPDATA%\Programs\NetOps`）执行
+（以下命令均从程序根目录调用 `.\scripts\...`）；建议使用 **`powershell.exe`（Windows PowerShell 5.1）**
 调用注册脚本（任务宿主也是它，`-ExtraArgs` 的引号规则经过实测，见 §7）：
 
 ~~~powershell
@@ -353,10 +362,11 @@ Get-Content -Tail 40 (Get-ChildItem .\netops\logs\scheduled\run-*.log | Sort-Obj
 4. **只读**：脚本只运行 `run`（单次、只读）、`online-batch`（只读采集）、`trend`；永不 `apply`/`rollback`/
    `--confirm`，也不修改系统代理/路由等。`ExtraArgs` 由管理员自行控制，勿追加具有副作用的参数（当前
    `run` 本身只读；`--capture` 会抓包，需要 Npcap/管理员）。
-5. **路径与分发**：脚本未内置在安装包（见 §2）；自签开发证书未受信的机器/杀软可能 SmartScreen
-   拦截 `NetOpsCLI.exe`；请用受信任签名构建或先按 `packaging\dev-signing\README.txt` 信任本机开发证书
-   （不要对外分发开发证书）。`-ExecutionPolicy Bypass` 若被组策略禁用，需要改用已签名脚本/调整策略。
-   安装/仓库/脚本移动后需重新注册。
+5. **路径与分发**：三个定时巡检脚本与 `SCHEDULING.md` 已随绿色 zip 与安装器分发（见 §2；绿色版
+   `scripts\`，安装版 `%LOCALAPPDATA%\Programs\NetOps\scripts\`，`SCHEDULING.md` 在程序根目录）。
+   自签开发证书未受信的机器/杀软可能 SmartScreen 拦截 `NetOpsCLI.exe`；请用受信任签名构建或先按
+   `packaging\dev-signing\README.txt` 信任本机开发证书（不要对外分发开发证书）。
+   `-ExecutionPolicy Bypass` 若被组策略禁用，需要改用已签名脚本/调整策略。安装/仓库/脚本移动后需重新注册。
 6. **重入与超时**：任务计划 `MultipleInstances=IgnoreNew` + 脚本锁 `.scheduled-check.lock`。若上一次仍在运行，
    本次触发会被任务计划跳过；若手动/其他方式同时启动，检查脚本返回 **退出码 3** 且不改 `latest.json`。
    默认任务执行时限 **30 分钟**（`-TimeLimitMinutes`）；挂死运行会被任务计划终止，残留锁在下一次运行
@@ -401,11 +411,16 @@ python -m unittest
 
 ## 10. 相关文件
 
+前三个脚本与 `SCHEDULING.md` 随绿色 zip/安装器分发：仓库位于 `scripts\` 与 `packaging\`；绿色版位于
+解压目录的 `scripts\` 与根目录；安装版位于 `%LOCALAPPDATA%\Programs\NetOps\scripts\` 与
+`%LOCALAPPDATA%\Programs\NetOps\SCHEDULING.md`。
+
 | 文件 | 作用 |
 | --- | --- |
 | `scripts\netops_scheduled_check.ps1` | 无 GUI 巡检封装：CLI 发现、三步检查、锁、日志、`latest.json`、退出码。 |
 | `scripts\register_netops_scheduled_task.ps1` | 注册当前用户任务（`-EveryMinutes` / `-AtLogOn` / `-RunNow` / `-DryRun` / 透传参数）。 |
 | `scripts\unregister_netops_scheduled_task.ps1` | 注销任务（`-DryRun`；保留日志/数据）。 |
+| `packaging\SCHEDULING.md`（发行包：`<程序目录>\SCHEDULING.md`） | 本说明：部署、参数、输出与限制。 |
 | `netops\tests\test_scheduled_tasks.py` | AST / DryRun / 参数引用回读 / 伪 CLI 端到端 / 锁 / 退出码测试（不真注册任务）。 |
 | `netops\config.example.json`、`netops\inventory.example.json` | 端点探测目标与设备清单示例。 |
 | `packaging\CERTIFICATES.md`、`packaging\SIGNPATH.md` | 代码签名与发布说明（计划任务依赖受信 exe 时参考）。 |

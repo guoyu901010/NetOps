@@ -138,6 +138,26 @@ foreach ($f in 'selftest-report.json', 'selftest-trace.txt', 'argv-debug.txt') {
 }
 Get-ChildItem "$root\dist\NetOps" -Directory | Where-Object { $_.Name -like 'tmp*' } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
+# Unattended scheduled-inspection scripts + guide.  Ship only these three scripts (not
+# the whole scripts\ directory) plus SCHEDULING.md at the app root, so the portable
+# zip and the installer can register a task without a source checkout.
+$scheduledScripts = 'netops_scheduled_check.ps1', 'register_netops_scheduled_task.ps1', 'unregister_netops_scheduled_task.ps1'
+$scheduledScriptsDir = "$root\dist\NetOps\scripts"
+New-Item -ItemType Directory -Force -Path $scheduledScriptsDir | Out-Null
+foreach ($name in $scheduledScripts) {
+    $src = "$root\scripts\$name"
+    if (Test-Path -LiteralPath $src) {
+        Copy-Item -LiteralPath $src -Destination "$scheduledScriptsDir\$name" -Force
+    } else {
+        Write-Warning "Scheduled-check script not found - skipping: $src"
+    }
+}
+if (Test-Path -LiteralPath "$root\packaging\SCHEDULING.md") {
+    Copy-Item -LiteralPath "$root\packaging\SCHEDULING.md" -Destination "$root\dist\NetOps\SCHEDULING.md" -Force
+} else {
+    Write-Warning 'packaging\SCHEDULING.md not found - skipping'
+}
+
 Write-Host '[3b/5] Building + merging console CLI (NetOpsCLI.exe) ...'
 $cliScript = Join-Path $root 'packaging\build_cli.ps1'
 if (Test-Path $cliScript) {

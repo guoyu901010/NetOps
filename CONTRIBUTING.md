@@ -5,7 +5,7 @@ Issues and pull requests are welcome in Chinese or English (the templates are bi
 
 ## 基本约定 / Ground rules
 
-- 尊重、友善、对事不对人；不要公开他人的真实网络数据、凭据或隐私。
+- 尊重、友善、对事不对人；不要公开他人的真实网络数据、凭据或隐私。参与即表示同意遵守 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)（Contributor Covenant 2.1）。
 - 提交前先搜索现有 issue 与文档：[`netops/README.md`](netops/README.md)、[`HANDOVER.md`](HANDOVER.md)、[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 - **安全漏洞不要开公开 issue**，请按 [`SECURITY.md`](SECURITY.md) 通过 GitHub Security Advisories 私下报告。
 - 功能建议请先开 issue 讨论范围，尤其是需要新依赖、额外网络访问或管理员权限的改动。
@@ -33,7 +33,7 @@ python -m netops --help
 python -m netops.gui
 ```
 
-- 运行/测试依赖见 [`requirements-dev.txt`](requirements-dev.txt)（scapy 2.8.0、coverage 7.17.3、pywin32 312、PyYAML 6.0.3）；
+- 运行/测试依赖见 [`requirements-dev.txt`](requirements-dev.txt)（scapy 2.8.0、coverage 7.18.0、pywin32 312、PyYAML 6.0.5）；
   打包另需 [`requirements-build.txt`](requirements-build.txt)（PyInstaller 6.22.3、Pillow 13.0.0）。
 - 不要把 `.venv/`、`netops/config.json`、`netops/inventory.json`、`netops/logs/`、`dist/`、`artifacts/`、`.coverage` 提交进 git（`.gitignore` 已覆盖）。
 - 脚本按 `NETOPS_PY` 环境变量 → `PATH` 上的 `python` → 常见 Python 3.13 安装路径的顺序解析 Python；机器上有多个 Python 时建议设置 `NETOPS_PY`。

@@ -14,15 +14,15 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 - **在线只读采集**：SSH（单会话、`display/show`，默认持久 `known_hosts` + `accept-new` 主机密钥校验）与 SNMP v1/v2c（GET/GETNEXT/GETBULK，自实现 BER，无第三方依赖；**community 必须显式配置**，无默认 `public`；IPv6 字面量；SNMPv3/USM 暂不支持并明确报错）；多设备批量并发，整批硬超时/取消/进度，GUI 并发 1..16 与整批硬超时可调。
 - **抓包深挖**：实时抓包（需另装 Npcap）或分析 pcap/pcapng；DNS/TCP 耗时、慢流 Top、TLS 握手失败原因、专家帧锚点；大文件自动走纯 Python raw 快速路径；慢阈值/raw 阈值可经配置、CLI、GUI 或 API 调整。
 - **修复闭环**：一键复测、撤销上次执行（`rollback`）、诊断包 ZIP（导出自动脱敏；pcap 附件原样，分享前请核对）、执行时间线。
-- **无人值守巡检**：Windows 任务计划脚本（`scripts/netops_scheduled_check.ps1` + 注册/注销脚本），无 GUI 也能做端点头检、可选 `online-batch` + `trend`，写 `netops/logs/scheduled/`，详见 [`packaging/SCHEDULING.md`](packaging/SCHEDULING.md)。
+- **无人值守巡检**：Windows 任务计划脚本（`scripts/netops_scheduled_check.ps1` + 注册/注销脚本），无 GUI 也能做端点头检、可选 `online-batch` + `trend`，写 `netops/logs/scheduled/`；脚本与 `SCHEDULING.md` 随 zip/安装器分发（程序目录 `scripts` 子目录 + `SCHEDULING.md`），详见 [`packaging/SCHEDULING.md`](packaging/SCHEDULING.md)。
 - **交付体验**：Inno Setup 安装器、首次使用向导、Npcap 检测与官方下载引导、系统托盘、`NetOps.exe --selftest` 自检、`NetOpsCLI.exe` 命令行；安装包内含 MIT `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 scapy GPL-2.0 文本。
 - **隔离与只读**：证据、审计、历史记录（`incidents`、`audit.jsonl`、`reports`、`bundles`）全部在本机 `netops/logs/`。
 
 ## 快速开始
 
-预构建见 [GitHub Releases](https://github.com/guoyu901010/NetOps/releases)：最新 [v0.2.0](https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0)（pre-release，自签开发证书，**内部评估用**）。
+预构建见 [GitHub Releases](https://github.com/guoyu901010/NetOps/releases)：最新 [v0.2.1](https://github.com/guoyu901010/NetOps/releases/tag/v0.2.1)（pre-release，自签开发证书，**内部评估用**）。
 
-v0.2.0 资产：`NetOps-v0.2.0-win64.zip`、`NetOps-Setup.exe`、`SHA256SUMS.txt`、`LICENSE`（校验哈希见 Release 页）。
+v0.2.1 资产：`NetOps-v0.2.1-win64.zip`（33,803,605 B / SHA256 `1611bfb904ce7f96e2bb733be8ff9700d3ae85a9db17b2d98cd665bae426bd49`）、`NetOps-Setup.exe`（29,823,776 B / SHA256 `2be7e6442f6e7cd164882e5af9a7aee60a7f50ecf94892a2217f48a11e576fb8`）、`SHA256SUMS.txt`、`LICENSE`。
 
 环境：Windows 10/11 x64；源码运行需 Python 3.13；实时抓包需自行安装 [Npcap](https://npcap.com/#download)（**不随本程序分发**，再分发需 Nmap 的 OEM 许可）。
 
@@ -30,7 +30,7 @@ v0.2.0 资产：`NetOps-v0.2.0-win64.zip`、`NetOps-Setup.exe`、`SHA256SUMS.txt
 python -m pip install -r requirements-dev.txt
 python -m netops --help                 # CLI
 python -m netops.gui                    # 图形界面
-python -m unittest discover -s netops/tests -t .   # 864 tests
+python -m unittest discover -s netops/tests -t .   # 877 tests
 ```
 
 打包/安装器（需 Inno Setup 6.7.3 + `requirements-build.txt`）：
@@ -38,7 +38,7 @@ python -m unittest discover -s netops/tests -t .   # 864 tests
 ```powershell
 python -m pip install -r requirements-build.txt
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
-# 产出 dist\NetOps\、dist\NetOps-v0.2.0-win64.zip、dist\NetOps-Setup.exe、dist\SHA256SUMS.txt
+# 产出 dist\NetOps\、dist\NetOps-v0.2.1-win64.zip、dist\NetOps-Setup.exe、dist\SHA256SUMS.txt
 # 也可设置 NETOPS_PY 指定 Python，或 -Python <path>；CI 的 Build and installer job 会自动执行同等构建
 ```
 
@@ -51,14 +51,15 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 - [`packaging/SCHEDULING.md`](packaging/SCHEDULING.md)：无人值守定时巡检（Windows 任务计划，无 GUI）。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：架构、模块地图、数据流与信任边界。
 - [`CONTRIBUTING.md`](CONTRIBUTING.md)：开发环境、测试、fixtures 与 PR 约定（MIT，无需 CLA）。
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)：行为准则（Contributor Covenant 2.1；举报渠道见文内）。
 - [`SECURITY.md`](SECURITY.md)：安全策略、私下报告漏洞、敏感数据与 SSH/SNMP 安全建议。
 - [`CHANGELOG.md`](CHANGELOG.md)：版本变更记录（Keep a Changelog）。
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：第三方依赖许可与再分发注意（含 scapy GPL-2.0）。
-- [`NEXT_SESSION.md`](NEXT_SESSION.md)：当前 0.2.0 发布状态与后续事项（维护者交接）。
+- [`NEXT_SESSION.md`](NEXT_SESSION.md)：当前 0.2.1 发布状态与后续事项（维护者交接）。
 
 ## 测试与 CI
 
-- 全量：**864 项测试**（35 个文件），本地 0 skip；覆盖率 **81.1%**（line-rate 0.8107；11,846 stmts / 2,243 miss；门槛 75%）。
+- 全量：**877 项测试**（35 个文件），本地 0 skip；覆盖率 **81.1%**（line-rate 0.8111；11,871 stmts / 2,243 miss；门槛 75%）。
 - 本地：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（compile → JSON 资产 → 测试+覆盖率 → CLI --help → doctor）。
 - GitHub Actions（`.github/workflows/ci.yml`，`windows-latest` + Python 3.13，Actions Node24）：
   - `Tests and coverage`：快速测试 + 覆盖率；
@@ -72,7 +73,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 ## 代码签名现状（重要）
 
 - 当前 `dist/` 里的预构建（本地生成）使用自签开发证书 `CN=NetOps Local Code Signing` 签名：**本机已导入信任 → Valid**；其它机器默认不信任。内部试用可运行 `dev-signing\install-dev-cert.ps1`。
-- **对外开放的受信任签名**：SignPath Foundation 免费开源签名申请尚未提交（2026-12-22 维护者决定暂缓，见 `packaging/SIGNPATH.md`）；`v0.2.0` pre-release 仍是自签开发证书，请不要把当前构建当作公开受信发布。
+- **对外开放的受信任签名**：SignPath Foundation 免费开源签名申请尚未提交（2026-12-22 维护者决定暂缓，见 `packaging/SIGNPATH.md`）；`v0.2.1` pre-release 仍是自签开发证书，请不要把当前构建当作公开受信发布。
 - 商业/组织受信证书或 SignPath 通过后的重建清单：`packaging/CERTIFICATES.md`。
 
 ## 许可

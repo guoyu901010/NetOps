@@ -121,7 +121,7 @@ flowchart LR
 - `netops run`、GUI 体检记录等会创建 `logs/incidents/<id>.json` 并追加 `logs/audit.jsonl`；`apply`/`rollback`/`retest` 也会追加审计；`history.py` 在 `<id>.meta.json` 维护状态/备注；
 - `audit.py::report_html` 渲染自包含 HTML；`export_report` 写到 `logs/reports/<id>.html`；`rotate_logs` 按上限清理；
 - `bundle.py::export_bundle` 生成 `logs/bundles/NetOps-<id>-bundle-<ts>.zip`（manifest + incident + report + evidence + attachments + backups + audit 片段 + 关联复测/父记录 + README）；
-- `trend.py::build_trend` 从 `logs/incidents/*.json` 按本地日历日聚合最近 N 天 vs 上一周期（`netops.trend.v1`）；
+- `trend.py::build_trend(logs_dir, days=7, exclude_retests=False)` 从 `logs/incidents/*.json` 按本地日历日聚合最近 N 天 vs 上一周期（`netops.trend.v1`；`exclude_retests=True` 跳过 `trigger=retest`）；
 - `delivery.py` 提供 `netops doctor` 的环境检查（`netops.delivery.v1`：Npcap 检测与指引、日志/配置/清单/scapy/管理员状态）。
 
 ### 3.4 受控执行与修复闭环

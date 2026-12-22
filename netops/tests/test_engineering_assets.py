@@ -32,6 +32,12 @@ BUILD_DIST = ROOT / "build_dist.ps1"
 BUILD_CLI = ROOT / "packaging" / "build_cli.ps1"
 BUILD_INSTALLER = ROOT / "packaging" / "build_installer.ps1"
 SIGN_SCRIPT = ROOT / "packaging" / "sign_dist.ps1"
+SCHEDULING_DOC = ROOT / "packaging" / "SCHEDULING.md"
+SCHEDULED_SCRIPTS = (
+    "netops_scheduled_check.ps1",
+    "register_netops_scheduled_task.ps1",
+    "unregister_netops_scheduled_task.ps1",
+)
 
 # Actions are pinned to Node 24 majors (Node 20 is deprecated on GitHub-hosted runners).
 ALLOWED_ACTION_USES = {
@@ -430,6 +436,52 @@ class PortablePathTests(unittest.TestCase):
         combined = proc.stdout + proc.stderr
         self.assertIn("Python interpreter not found", combined)
         self.assertNotIn("Running tests", combined)
+
+
+class ScheduledPackagingAssetTests(unittest.TestCase):
+    """build_dist.ps1 ships the scheduled-inspection scripts + guide in zip/installer."""
+
+    def test_scheduled_packaging_sources_exist(self):
+        for name in SCHEDULED_SCRIPTS:
+            self.assertTrue((ROOT / "scripts" / name).is_file(), "missing scripts/%s" % name)
+        self.assertTrue(SCHEDULING_DOC.is_file(), "missing packaging/SCHEDULING.md")
+
+    def test_build_dist_copies_exactly_the_three_scheduled_scripts(self):
+        text = _read(BUILD_DIST)
+        match = re.search(r"^\$scheduledScripts\s*=\s*(.*)$", text, re.MULTILINE)
+        self.assertIsNotNone(match, "build_dist.ps1 must declare $scheduledScripts")
+        names = tuple(re.findall(r"'([^']+)'", match.group(1)))
+        self.assertEqual(names, SCHEDULED_SCRIPTS)
+        self.assertIn('$scheduledScriptsDir = "$root\\dist\\NetOps\\scripts"', text)
+        self.assertIn(
+            'Copy-Item -LiteralPath $src -Destination "$scheduledScriptsDir\\$name" -Force', text)
+        self.assertIn('$src = "$root\\scripts\\$name"', text)
+        self.assertIn("if (Test-Path -LiteralPath $src)", text)
+        self.assertIn("Write-Warning \"Scheduled-check script not found", text)
+        self.assertNotIn(r"scripts\*", text, "build_dist.ps1 must not copy the whole scripts directory")
+
+    def test_build_dist_copies_scheduling_guide_to_the_app_root(self):
+        text = _read(BUILD_DIST)
+        self.assertRegex(
+            text,
+            r'Copy-Item[^\r\n]*packaging\\SCHEDULING\.md[^\r\n]*dist\\NetOps\\SCHEDULING\.md',
+        )
+        self.assertIn('Test-Path -LiteralPath "$root\\packaging\\SCHEDULING.md"', text)
+        self.assertIn("Write-Warning 'packaging\\SCHEDULING.md not found - skipping'", text)
+
+    def test_scheduled_assets_are_copied_before_zip_and_installer(self):
+        text = _read(BUILD_DIST)
+        user_editable = text.index("Copying user-editable files")
+        scheduled = text.index("$scheduledScripts =")
+        zipping = text.index("[4/5] Zipping")
+        installer = text.index("[5/5] Building Windows installer")
+        self.assertLess(user_editable, scheduled)
+        self.assertLess(scheduled, zipping)
+        self.assertLess(zipping, installer)
+        # The zip archives the whole dist\NetOps tree, and NetOps.iss recurses into it;
+        # a copy that ran after Compress-Archive would not reach either artifact.
+        self.assertIn('Compress-Archive -Path "$root\\dist\\NetOps"', text)
+
 
 class RequirementsDevTests(unittest.TestCase):
     def test_requirements_dev_is_fully_pinned(self):

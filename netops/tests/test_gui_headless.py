@@ -122,6 +122,8 @@ class GuiHeadlessTests(unittest.TestCase):
         app.var_auto_enabled.set(False)
         app.var_auto_minutes.set(30)
         app.var_auto_popup.set(True)
+        app.var_hist_trend_days.set("7")
+        app.var_hist_trend_exclude_retests.set(False)
         app.var_home_ep.set(True)
         app.var_home_dev.set(False)
         app.var_home_dev_path.set(str(WORKSPACE / "device_running_config.txt"))
@@ -1335,6 +1337,76 @@ class GuiHeadlessTests(unittest.TestCase):
             self.root.update()
         self.assertEqual(self.app.hist_trend_lbl.cget("text"), "巡检趋势：—")
         self.assertEqual(len(self.app.hist_tree.get_children()), 3)
+
+    def test_history_trend_controls_days_and_exclude_retests(self):
+        try:
+            from netops import trend as trend_mod
+        except Exception:
+            self.skipTest("netops.trend 尚未提供")
+        self.app.show_page("history")
+        self.root.update()
+        self.assertEqual(self.app.var_hist_trend_days.get(), "7")
+        self.assertFalse(bool(self.app.var_hist_trend_exclude_retests.get()))
+        self.assertEqual(tuple(str(v) for v in self.app.hist_trend_days_cb.cget("values")),
+                         ("7", "14", "30", "90"))
+        self.assertIn("暂无巡检记录", self.app.hist_trend_lbl.cget("text"))
+
+        now = datetime.datetime.now().astimezone()
+        ts = now.isoformat(timespec="seconds")
+        for inc_id, diag, trigger in (
+            ("20261220-991101-001", "正常", "gui-home"),
+            ("20261220-991102-001", "DNS 解析失败", "retest"),
+        ):
+            self._write_history_incident(
+                inc_id=inc_id, ts=ts, trigger=trigger,
+                decision={"diagnosis": diag, "confidence": "high", "evidence": ["检查"],
+                          "advice": [], "action": None, "action_params": {},
+                          "rollback_plan": "", "requires_approval": False})
+        with mock.patch("netops.trend.build_trend", wraps=trend_mod.build_trend) as build_spy:
+            self.app.refresh_history()
+            self.root.update()
+        self.assertTrue(build_spy.called)
+        kwargs = build_spy.call_args.kwargs
+        self.assertEqual(kwargs.get("days"), 7)
+        self.assertIs(kwargs.get("exclude_retests"), False)
+        text7 = self.app.hist_trend_lbl.cget("text")
+        self.assertIn("近 7 天巡检 2 条", text7)
+        self.assertNotIn("不含复测", text7)
+
+        self.app.var_hist_trend_days.set("14")
+        self.root.update()
+        text14 = self.app.hist_trend_lbl.cget("text")
+        self.assertIn("近 14 天巡检 2 条", text14)
+        self.assertNotIn("不含复测", text14)
+
+        with mock.patch("netops.trend.build_trend", wraps=trend_mod.build_trend) as build_spy:
+            self.app.var_hist_trend_exclude_retests.set(True)
+            self.root.update()
+        self.assertTrue(build_spy.called)
+        kwargs = build_spy.call_args.kwargs
+        self.assertEqual(kwargs.get("days"), 14)
+        self.assertIs(kwargs.get("exclude_retests"), True)
+        text_excluded = self.app.hist_trend_lbl.cget("text")
+        self.assertTrue(text_excluded.startswith("巡检趋势："), text_excluded)
+        self.assertIn("近 14 天巡检 1 条（不含复测）", text_excluded)
+        self.assertIn("正常 1、异常 0", text_excluded)
+        self.assertNotIn("DNS 解析失败", text_excluded)
+
+        # Changing the window while excluding retests refreshes immediately.
+        self.app.var_hist_trend_days.set("7")
+        self.root.update()
+        self.assertIn("近 7 天巡检 1 条（不含复测）", self.app.hist_trend_lbl.cget("text"))
+
+        # Invalid values fall back to 7; out-of-range values clamp to 1..90.
+        self.app.var_hist_trend_days.set("not-a-number")
+        self.root.update()
+        self.assertIn("近 7 天巡检 1 条（不含复测）", self.app.hist_trend_lbl.cget("text"))
+        self.app.var_hist_trend_days.set("999")
+        self.root.update()
+        self.assertIn("近 90 天巡检 1 条（不含复测）", self.app.hist_trend_lbl.cget("text"))
+        self.app.var_hist_trend_days.set("0")
+        self.root.update()
+        self.assertIn("近 1 天巡检 1 条（不含复测）", self.app.hist_trend_lbl.cget("text"))
 
     # ---------------- settings page ----------------
     def test_settings_table_editor_save_validate(self):

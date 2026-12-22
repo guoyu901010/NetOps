@@ -37,8 +37,9 @@ NetOps 网络诊断助手 —— 使用说明
       SNMP 为无第三方依赖的只读 v1/v2c 补充：inventory 条目设 "protocol": "snmp" 和 "snmp_community"。
       必须显式填写 snmp_community（不再默认 public）；只读 GET/GETNEXT/GETBULK（v2c walk 默认批量取表），不保存团体名；
       支持 IPv6 地址字面量；SNMPv3/USM 暂不支持，配置 version=3 会明确报错。
-  · 巡检趋势：历史记录页顶部显示「巡检趋势」一行（近 7 天数量/异常率、与上期对比、主要问题）；
-      命令行可用  netops trend --days 7  查看明细（按本地日历日汇总 logs\incidents）。
+  · 巡检趋势：历史记录页顶部显示「巡检趋势」一行，可选趋势窗口（7/14/30/90 天）并可勾选「不含复测」；
+      显示所选窗口的数量/异常率、与上期对比、主要问题；命令行可用  netops trend --days 7 [--exclude-retests]  查看明细
+      （按本地日历日汇总 logs\incidents）。
   · 抓包分析：分析已有 .pcap/.pcapng 文件，或选网卡实时抓包后自动分析。
       抓包可随时点“停止抓包”；过滤条件写错会提前提示；异常发现会标出触发帧号和时间（帧 #N · 时间 ...）；
       还会显示“质量指标”：DNS 响应耗时（平均/P95/最大）、TCP 建连 RTT、慢流 Top。
@@ -111,6 +112,8 @@ NetOps 网络诊断助手 —— 使用说明
   · 第三方依赖保留各自许可：程序目录 THIRD_PARTY_NOTICES.md 为摘要；scapy 为 GPL-2.0，完整文本见 licenses\scapy-GPL-2.0.txt。
   · 再分发本程序二进制时请保留 LICENSE、THIRD_PARTY_NOTICES.md、licenses\ 并遵守 GPL-2.0 等第三方条款。
 
-十、无人值守定时巡检（可选，仓库脚本）
-  · 安装包不包含 Windows 任务计划脚本；需要请从仓库 scripts\ 获取 netops_scheduled_check.ps1、register_netops_scheduled_task.ps1、
-    unregister_netops_scheduled_task.ps1，步骤见 packaging\SCHEDULING.md（注册 -DryRun 可先预览；不会自动弹窗通知）。
+十、无人值守定时巡检（可选）
+  · 程序目录的 scripts\ 内置 netops_scheduled_check.ps1、register_netops_scheduled_task.ps1、unregister_netops_scheduled_task.ps1；
+    同目录的 SCHEDULING.md 有完整步骤（注册前可加 -DryRun 预览，不会自动弹窗通知）。
+  · 在程序目录执行  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\register_netops_scheduled_task.ps1  （默认每 60 分钟）
+    即可注册当前用户任务；脚本会自动发现同目录的 NetOpsCLI.exe（无需 Python）；注销用 .\scripts\unregister_netops_scheduled_task.ps1。
