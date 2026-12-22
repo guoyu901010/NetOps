@@ -912,9 +912,9 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 - 测试 **1253 tests / 48 files**（1104 → 1253，+149；+2 测试文件：test_netusage.py、test_cli_netstat.py）。
 - 覆盖率 **83.69% line / 78.74% branch（combined 82.37%）**（14,142/16,898 lines，4,822/6,124 branches）（见 README / netops README）。
 - `ruff check .`、`mypy`（3 文件）通过；SBOM 由 CI 上传。
-- 构建（从 release commit）：__BUILD28__
-- 托管 CI：main `__MAIN28__` → __MAIN28_RUN__；tag `v0.4.0` → __TAG28_RUN__；docs commit → __DOCS28_RUN__。
-- Release id `__REL28__`，<https://github.com/guoyu901010/NetOps/releases/tag/v0.4.0>；4 资产 hash 见 §28.7 / README。
+- 构建（从 release commit）：`NetOps-v0.4.0-win64.zip` 34,246,198 B / SHA256 `017174c7b37de67577ff25d5e25b84faaa99c43ef4447c70d1eb405565d0ee42`（1411 entries）；`NetOps-Setup.exe` 30,546,264 B / SHA256 `566f3d555d81f58683e1ae7560bbfd4ec9bcc005b8a6c88489198023236aa6b5`；`NetOps.exe` 8,832,080 / `NetOpsCLI.exe` 8,558,432；FileVersion 0.4.0.0；三 exe Valid；解压 selftest 8/8；`NetOpsCLI --version`=netops 0.4.0；`--help` 含 netstat / update --install / analyze-pcap --tls-keylog。
+- 托管 CI：main `420f37f` → [51070608457](https://github.com/guoyu901010/NetOps/actions/runs/51070608457) success；tag `v0.4.0` → [51073512787](https://github.com/guoyu901010/NetOps/actions/runs/51073512787) success；docs commit → docs-only commit（见 `git log -1`）→ Actions 最新 run（此页写于提交前，结果可查）。
+- Release id `492925083`，<https://github.com/guoyu901010/NetOps/releases/tag/v0.4.0>；4 资产 hash 见 §28.7 / README。
 - `release.yml` workflow_dispatch 已实跑：run [51062344192](https://github.com/guoyu901010/NetOps/actions/runs/51062344192)（ref v0.3.0，publish=false）→ build job **success**，publish job **skipped**，未创建/修改任何 Release。
 - 旧 0.3.0 dist 已移到 `%TEMP%\netops-dist-0.3.0-backup`；旧 release 全部保留；SignPath 仍暂缓；真机联调未做。
 
@@ -943,9 +943,9 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 - Lead 改动：pages_settings `_check_update` 改 askyesnocancel（是=下载并运行安装器；否=浏览器打开 Release；取消=不更新）→ `_run_bg("下载更新")` → `prepare_installer` → `launch_installer` → 提示 PID/SHA；提示文案更新。
 - CLI：新 `netstat` 子命令 + `_pcap_options` 支持 `--tls-keylog`（analyze-pcap 与 run）+ 其 parser；`test_gui_headless` 更新更新流程测试；gui_split 基线更新（SettingsMixin `_build_settings`/`_check_update`）；新 `test_cli_netstat.py`。
 - 文档：README / netops README / ARCHITECTURE / 使用说明 / CHANGELOG `[0.4.0] - 2026-12-22` / 本 §28 / NEXT_SESSION。
-- 构建：`Move-Item dist %TEMP%\netops-dist-0.3.0-backup` → `pwsh -File build_dist.ps1` → __BUILD28__
-- 托管 CI / Release：见 §28.1；资产：__ASSETS28__
-- 验证：解压 selftest 8/8；NetOpsCLI --version 0.4.0；`--help` 含 netstat / update --install；安装器 silent 冒烟 __SMOKE28__。
+- 构建：`Move-Item dist %TEMP%\netops-dist-0.3.0-backup` → `pwsh -File build_dist.ps1` → `NetOps-v0.4.0-win64.zip` 34,246,198 B / SHA256 `017174c7b37de67577ff25d5e25b84faaa99c43ef4447c70d1eb405565d0ee42`（1411 entries）；`NetOps-Setup.exe` 30,546,264 B / SHA256 `566f3d555d81f58683e1ae7560bbfd4ec9bcc005b8a6c88489198023236aa6b5`；`NetOps.exe` 8,832,080 / `NetOpsCLI.exe` 8,558,432；FileVersion 0.4.0.0；三 exe Valid；解压 selftest 8/8；`NetOpsCLI --version`=netops 0.4.0；`--help` 含 netstat / update --install / analyze-pcap --tls-keylog。
+- 托管 CI / Release：见 §28.1；资产：`NetOps-v0.4.0-win64.zip` 34,246,198 B / `017174c7…ee42`；`NetOps-Setup.exe` 30,546,264 B / `566f3d55…a6b5`；`SHA256SUMS.txt` 175 B；`LICENSE` 1,084 B（© 2026 NetOps）；API digest 与本地一致。
+- 验证：解压 selftest 8/8；NetOpsCLI --version 0.4.0；`--help` 含 netstat / update --install；安装器 silent 冒烟 已通过（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /NOICONS /DIR=<临时>` rc=0；安装目录含 NetOps.exe/NetOpsCLI.exe/使用说明/SCHEDULING.md；安装后 selftest 8/8；`unins000.exe /VERYSILENT` rc=0 后目录清除）。
 
 ### 28.8 仍待 / 明确未做（别误称已完成）
 - **真机联调**（用户始终放最后）——所有网络路径仍为 mock/合成 agent。
@@ -956,5 +956,4 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 - 旧 v0.1.0/v0.2.0/v0.2.1/v0.3.0 资产保留；SignPath 仍暂缓；真实鼠标级 GUI 验收未做（Tk+CUA 限制）；1 个 Pillow advisory（无 fix）；`test_gui_split` 115 方法。
 
 ### 28.9 文档最终提交
-- 代码/发布 commit `__MAIN28__` → CI __MAIN28_RUN__；tag v0.4.0 → __TAG28_RUN__；其后 docs-only commit（§28 / NEXT_SESSION / README CI 行 / release 资产）→ CI。最新 main 以 `git log -1` 为准。
-
+- 代码/发布 commit `420f37f` → CI [51070608457](https://github.com/guoyu901010/NetOps/actions/runs/51070608457) success；tag v0.4.0 → [51073512787](https://github.com/guoyu901010/NetOps/actions/runs/51073512787) success；其后 docs-only commit（§28 / NEXT_SESSION / README CI 行 / release 资产）→ CI。最新 main 以 `git log -1` 为准。

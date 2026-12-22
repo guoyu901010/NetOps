@@ -5,18 +5,18 @@
 
 ## 1. 一句话状态
 
-- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。`main` 在写此页时为 **`__MAIN28__`**（v0.4.0 发布 commit）；随后 docs-only commit，最新以 `git log -1` 为准。
-- **v0.4.0 已发布为 GitHub pre-release**（release id `__REL28__`；tag `v0.4.0` → `__MAIN28__`）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.4.0>。**自签 dev cert，内部评估用，非公开受信。**
+- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。`main` 在写此页时为 **`420f37f`**（v0.4.0 发布 commit）；随后 docs-only commit，最新以 `git log -1` 为准。
+- **v0.4.0 已发布为 GitHub pre-release**（release id `492925083`；tag `v0.4.0` → `420f37f`）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.4.0>。**自签 dev cert，内部评估用，非公开受信。**
   - `NetOps-v0.4.0-win64.zip` **34,246,198 B** / SHA256 `017174c7b37de67577ff25d5e25b84faaa99c43ef4447c70d1eb405565d0ee42`；zip **1411 entries**
   - `NetOps-Setup.exe` **30,546,264 B** / SHA256 `566f3d555d81f58683e1ae7560bbfd4ec9bcc005b8a6c88489198023236aa6b5`
   - `SHA256SUMS.txt` 175 B；`LICENSE` 1,084 B
   - `NetOps.exe` 8,832,080 / `NetOpsCLI.exe` 8,558,432；FileVersion 0.4.0.0；三 exe Valid；解压 selftest 8/8；`NetOpsCLI --version` = netops 0.4.0；`--help` 含 `netstat` 与 `update --install`。
 - **测试：1253 tests / 48 files**（1104 → 1253，+149；+2 文件：test_netusage.py、test_cli_netstat.py）；覆盖率 **83.69% line / 78.74% branch（combined 82.37%）**（line/branch/combined）。
 - `ruff check .`（E9/F）通过；`mypy`（config.py、device/names.py、trend.py）通过；SBOM 由 CI 上传。
-- 托管 CI：main `__MAIN28__` → __MAIN28_RUN__；tag `v0.4.0` → __TAG28_RUN__；docs → __DOCS28_RUN__。
+- 托管 CI：main `420f37f` → [51070608457](https://github.com/guoyu901010/NetOps/actions/runs/51070608457) **success**；tag `v0.4.0` → [51073512787](https://github.com/guoyu901010/NetOps/actions/runs/51073512787) **success**；docs → 写此页后的 docs-only commit（见 `git log -1`）→ Actions 最新 run（提交时尚未出结果，可查）。
 - **`release.yml` workflow_dispatch 已实跑验证**：run [51062344192](https://github.com/guoyu901010/NetOps/actions/runs/51062344192)（ref v0.3.0，publish=false）→ build success / publish skipped，未创建 Release。
 - 旧 0.3.0 dist 备份：`%TEMP%\netops-dist-0.3.0-backup`。旧 release（v0.1.0/v0.2.0/v0.2.1/v0.3.0）保留。**SignPath 仍暂缓未提交**；真机联调未做；Dependabot 仍 1 个 Pillow advisory（无 fix，构建期）。
-- 安装器 silent 冒烟（v0.4.0）__SMOKE28_NEXT__。
+- 安装器 silent 冒烟（v0.4.0）已通过（install rc=0、selftest 8/8、uninstall rc=0 且目录清除）。
 
 ## 2. 待确认 / 待办
 
