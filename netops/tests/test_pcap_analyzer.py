@@ -1,3 +1,4 @@
+import hashlib
 import os
 import tempfile
 import unittest
@@ -5,6 +6,14 @@ from pathlib import Path
 
 from netops.decide.engine import decide
 from netops.pcap import analyzer
+from netops.tests.test_pcap_raw import (
+    HAVE_CRYPTO as HAVE_CRYPTO_FIXTURES,
+    _certificate_record,
+    _keylog_text,
+    _make_x509,
+    _tls12_app_record,
+    _tls12_key_block,
+)
 
 try:
     from scapy.all import (ARP, DNS, DNSQR, DNSRR, Ether, ICMP, IP, IPv6, IPv6ExtHdrHopByHop,
@@ -140,12 +149,14 @@ def _tcp_data(src="192.168.3.19", dst="93.184.216.34", sport=50000, dport=443,
 
 
 def _client_hello_full(sni="example.com", versions=(0x0304, 0x0303),
-                       suites=(0x1301, 0x1302, 0x1303)):
+                       suites=(0x1301, 0x1302, 0x1303), random_bytes=None):
     """TLS ClientHello record with optional supported_versions extension.
 
     versions=None omits extension 43 (legacy 0x0303 is then the only version).
     """
-    body = b"\x03\x03" + b"\x00" * 32 + b"\x00"
+    body = (b"\x03\x03"
+            + (bytes(random_bytes) if random_bytes is not None else b"\x00" * 32)
+            + b"\x00")
     cs = b"".join(int(s).to_bytes(2, "big") for s in suites)
     body += len(cs).to_bytes(2, "big") + cs
     body += b"\x01\x00"
@@ -164,9 +175,12 @@ def _client_hello_full(sni="example.com", versions=(0x0304, 0x0303),
     return b"\x16\x03\x01" + len(hs).to_bytes(2, "big") + hs
 
 
-def _server_hello_full(suite=0x1302, selected_version=0x0304, legacy_version=0x0303):
+def _server_hello_full(suite=0x1302, selected_version=0x0304, legacy_version=0x0303,
+                       random_bytes=None):
     """TLS ServerHello record with optional supported_versions selection."""
-    body = int(legacy_version).to_bytes(2, "big") + b"\x11" * 32 + b"\x00"
+    body = (int(legacy_version).to_bytes(2, "big")
+            + (bytes(random_bytes) if random_bytes is not None else b"\x11" * 32)
+            + b"\x00")
     body += int(suite).to_bytes(2, "big") + b"\x00"
     exts = b""
     if selected_version is not None:
@@ -1746,6 +1760,10 @@ class PcapAnalyzerTests(unittest.TestCase):
         self.assertEqual(ev["tls"]["client_versions"], [])
         self.assertEqual(ev["tls"]["server_versions"], [])
         self.assertEqual(ev["tls"]["cipher_suites"], [])
+        self.assertEqual(ev["tls"]["certificates"], [])
+        self.assertEqual(ev["tls"]["certificate_count"], 0)
+        self.assertIsNone(ev["tls"]["certificate_expired"])
+        self.assertNotIn("decrypted_flows", ev["tls"])
         for other in (analyzer.analyze_pcap(p, engine="raw"),
                       analyzer._analyze_fallback(str(p), None, None)):
             self.assertEqual(other["tls"], ev["tls"])
@@ -1810,6 +1828,164 @@ class PcapAnalyzerTests(unittest.TestCase):
         self.assertEqual([f["summary"] for f in next(
             c for c in ev_scapy["conversations"] if any(ep.endswith(":50001") for ep in c["endpoints"])
         )["frames"]][3:], ["TLS ClientHello", "TLS ServerHello"])
+
+    @unittest.skipUnless(HAVE_SCAPY and HAVE_CRYPTO_FIXTURES,
+                         "scapy and cryptography required for certificate parity fixtures")
+    def test_tls_certificate_metadata_scapy_raw_parity(self):
+        ca_cert, ca_key, ca_der = _make_x509(
+            cn="NetOps Test CA", sans=(), serial=0xCA,
+            not_before_offset_days=-100, not_after_offset_days=3000)
+        leaf_cert, _leaf_key, leaf_der = _make_x509(
+            cn="example.com", sans=("example.com", "10.0.0.1"), serial=0xAB12,
+            not_before_offset_days=-5, not_after_offset_days=30,
+            ca_key=ca_key, ca_cert=ca_cert)
+        ch = _client_hello_full("example.com", versions=None, suites=(0xC02F,))
+        sh = _server_hello_full(suite=0xC02F, selected_version=None, legacy_version=0x0303)
+        cm = _certificate_record([leaf_der, ca_der], tls13=False)
+        pkts = _handshake(sport=50000) + [
+            _tcp_data(sport=50000, seq=1001, payload=ch),
+            _tcp_data(src="93.184.216.34", dst="192.168.3.19", sport=443, dport=50000,
+                      seq=5001, ack=1001 + len(ch), payload=sh),
+            _tcp_data(src="93.184.216.34", dst="192.168.3.19", sport=443, dport=50000,
+                      seq=5001 + len(sh), ack=1001 + len(ch), payload=cm),
+        ] + _pad(2)
+        p = self._write("tls_cert_parity.pcap", pkts)
+        ev_scapy = analyzer.analyze_pcap(p, engine="scapy")
+        ev_raw = analyzer.analyze_pcap(p, engine="raw")
+        ev_fb = analyzer._analyze_fallback(str(p), None, None)
+        self.assertEqual((ev_scapy["meta"]["engine"], ev_raw["meta"]["engine"],
+                          ev_fb["meta"]["engine"]), ("scapy", "raw", "fallback"))
+        for other in (ev_raw, ev_fb):
+            self.assertEqual(other["tls"], ev_scapy["tls"])
+            self.assertEqual(other["conversations"], ev_scapy["conversations"])
+            self.assertEqual(other["tcp_streams"], ev_scapy["tcp_streams"])
+        tls = ev_scapy["tls"]
+        self.assertEqual(tls["client_versions"], ["TLS 1.2"])
+        self.assertEqual(tls["server_versions"], ["TLS 1.2"])
+        self.assertEqual(tls["cipher_suites"], ["0xC02F"])
+        self.assertEqual(tls["certificate_count"], 2)
+        self.assertIs(tls["certificate_expired"], False)
+        self.assertEqual([c["sha256"] for c in tls["certificates"]],
+                         [hashlib.sha256(leaf_der).hexdigest(),
+                          hashlib.sha256(ca_der).hexdigest()])
+        leaf, ca = tls["certificates"]
+        self.assertEqual(leaf["subject"], leaf_cert.subject.rfc4514_string())
+        self.assertEqual(leaf["issuer"], ca_cert.subject.rfc4514_string())
+        self.assertEqual(leaf["serial"], format(0xAB12, "x"))
+        self.assertEqual(leaf["san"], ["example.com", "10.0.0.1"])
+        self.assertEqual(leaf["not_before"], leaf_cert.not_valid_before_utc.isoformat())
+        self.assertEqual(leaf["not_after"], leaf_cert.not_valid_after_utc.isoformat())
+        self.assertIs(leaf["is_expired"], False)
+        self.assertEqual(ca["subject"], ca_cert.subject.rfc4514_string())
+        self.assertEqual(ca["san"], [])
+        conv = next(c for c in ev_scapy["conversations"]
+                    if any(ep.endswith(":50000") for ep in c["endpoints"]))
+        self.assertEqual(conv["frames"][-1]["summary"], "TLS Certificate")
+
+    @unittest.skipUnless(HAVE_SCAPY and HAVE_CRYPTO_FIXTURES,
+                         "scapy and cryptography required for certificate parity fixtures")
+    def test_tls13_and_expired_certificate_scapy_raw_parity(self):
+        expired_cert, _key, expired_der = _make_x509(
+            cn="expired.example", sans=("expired.example",), serial=0xE1,
+            not_before_offset_days=-400, not_after_offset_days=-1)
+        ch = _client_hello_full("expired.example", versions=(0x0304, 0x0303),
+                                suites=(0x1301,))
+        sh = _server_hello_full(suite=0x1302, selected_version=0x0304)
+        cm = _certificate_record([expired_der], tls13=True, context=b"request-context")
+        pkts = _handshake(sport=50001) + [
+            _tcp_data(sport=50001, seq=1001, payload=ch),
+            _tcp_data(src="93.184.216.34", dst="192.168.3.19", sport=443, dport=50001,
+                      seq=5001, ack=1001 + len(ch), payload=sh),
+            _tcp_data(src="93.184.216.34", dst="192.168.3.19", sport=443, dport=50001,
+                      seq=5001 + len(sh), ack=1001 + len(ch), payload=cm),
+        ] + _pad(2)
+        p = self._write("tls13_cert_parity.pcap", pkts)
+        ev_scapy = analyzer.analyze_pcap(p, engine="scapy")
+        ev_raw = analyzer.analyze_pcap(p, engine="raw")
+        ev_fb = analyzer._analyze_fallback(str(p), None, None)
+        for other in (ev_raw, ev_fb):
+            self.assertEqual(other["tls"], ev_scapy["tls"])
+        tls = ev_scapy["tls"]
+        self.assertEqual(tls["client_versions"], ["TLS 1.3", "TLS 1.2"])
+        self.assertEqual(tls["server_versions"], ["TLS 1.3"])
+        self.assertEqual(tls["cipher_suites"], ["0x1302"])
+        self.assertEqual(tls["certificate_count"], 1)
+        self.assertIs(tls["certificate_expired"], True)
+        cert = tls["certificates"][0]
+        self.assertIs(cert["is_expired"], True)
+        self.assertEqual(cert["sha256"], hashlib.sha256(expired_der).hexdigest())
+        self.assertEqual(cert["subject"], expired_cert.subject.rfc4514_string())
+        self.assertEqual(cert["not_after"], expired_cert.not_valid_after_utc.isoformat())
+
+    @unittest.skipUnless(HAVE_SCAPY and HAVE_CRYPTO_FIXTURES,
+                         "scapy and cryptography required for keylog parity fixtures")
+    def test_tls_keylog_decryption_scapy_raw_parity(self):
+        client_random = bytes(range(32))
+        server_random = bytes(range(32, 64))
+        master = bytes(range(48, 96))
+        key_block = _tls12_key_block(master, client_random, server_random, 16, "sha256")
+        client_key, server_key = key_block[:16], key_block[16:32]
+        client_iv, server_iv = key_block[32:36], key_block[36:40]
+        ch = _client_hello_full("secret.example", versions=None, suites=(0xC02F,),
+                                random_bytes=client_random)
+        sh = _server_hello_full(suite=0xC02F, selected_version=None,
+                                legacy_version=0x0303, random_bytes=server_random)
+        ccs = b"\x14\x03\x03\x00\x01\x01"
+        finished = b"\x16\x03\x03\x00\x0c" + b"\x00" * 12
+        req = b"GET /secret HTTP/1.1\r\nHost: secret.example\r\n\r\n"
+        resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+        client_records = [ch, ccs, finished,
+                          _tls12_app_record(client_key, client_iv, 3, req, b"\x01" * 8)]
+        server_records = [sh, ccs, finished,
+                          _tls12_app_record(server_key, server_iv, 3, resp, b"\x02" * 8)]
+        pkts = _handshake(sport=50000)
+        cseq = 1001
+        for record in client_records:
+            pkts.append(_tcp_data(sport=50000, seq=cseq, payload=record))
+            cseq += len(record)
+        sseq = 5001
+        for record in server_records:
+            pkts.append(_tcp_data(src="93.184.216.34", dst="192.168.3.19", sport=443,
+                                  dport=50000, seq=sseq, ack=cseq, payload=record))
+            sseq += len(record)
+        pkts += _pad(2)
+        p = self._write("tls_keylog_parity.pcap", pkts)
+        keylog = self.dir / "sslkeylog.txt"
+        keylog.write_text(_keylog_text(client_random, master), encoding="utf-8")
+        ev_scapy = analyzer.analyze_pcap(p, engine="scapy", tls_keylog=str(keylog))
+        ev_raw = analyzer.analyze_pcap(p, engine="raw", tls_keylog=str(keylog))
+        ev_fb = analyzer._analyze_fallback(str(p), None, None, tls_keylog=str(keylog))
+        self.assertEqual((ev_scapy["meta"]["engine"], ev_raw["meta"]["engine"],
+                          ev_fb["meta"]["engine"]), ("scapy", "raw", "fallback"))
+        for other in (ev_raw, ev_fb):
+            for key in ("protocols", "conversations", "tcp_streams", "dns", "tcp", "tls",
+                        "icmp", "arp", "experts"):
+                self.assertEqual(other[key], ev_scapy[key], key)
+        tls = ev_scapy["tls"]
+        endpoints = ["192.168.3.19:50000", "93.184.216.34:443"]
+        self.assertIs(tls["keylog_used"], True)
+        self.assertEqual(tls["http_requests"], [{
+            "endpoints": endpoints, "method": "GET", "path": "/secret",
+            "host": "secret.example"}])
+        flow = tls["decrypted_flows"][0]
+        self.assertEqual(flow["cipher_suite"], "0xC02F")
+        self.assertEqual(flow["client_random"], client_random.hex())
+        self.assertEqual(flow["decrypted_records"], 2)
+        self.assertEqual(flow["decrypted_bytes"], len(req) + len(resp))
+        self.assertEqual(flow["plaintext_preview"],
+                         r"GET /secret HTTP/1.1\r\nHost: secret.example\r\n\r\n")
+        self.assertEqual(flow["decrypted_by"], "user-supplied SSLKEYLOGFILE")
+        self.assertIn("SSLKEYLOGFILE", tls["keylog_note"])
+        # Without tls_keylog no engine decrypts or adds keylog fields.
+        plain_scapy = analyzer.analyze_pcap(p, engine="scapy")["tls"]
+        plain_raw = analyzer.analyze_pcap(p, engine="raw")["tls"]
+        plain_fb = analyzer._analyze_fallback(str(p), None, None)["tls"]
+        self.assertEqual(plain_raw, plain_scapy)
+        self.assertEqual(plain_fb, plain_scapy)
+        for key in ("decrypted_flows", "http_requests", "keylog_used", "keylog_note"):
+            self.assertNotIn(key, plain_scapy)
+        self.assertEqual(plain_scapy["client_versions"], ["TLS 1.2"])
+        self.assertEqual(plain_scapy["cipher_suites"], ["0xC02F"])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ Serves only a small fixed set of GET/HEAD endpoints from a ThreadingHTTPServer:
 * ``/``              self-contained HTML overview (version, counts, trend, table)
 * ``/api/trend``     ``netops.trend.v1`` JSON (``?days=7&exclude_retests=1``)
 * ``/api/incidents`` recent incident summaries JSON (``?limit=50``)
+* ``/api/netstat``   per-process TCP connections / throughput snapshot JSON (``?top=10``)
 * ``/healthz``       ``{"ok": true, "version": ...}``
 
 Everything else is 404 and non-GET/HEAD requests are 405. Only the fixed
@@ -23,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
 from .history import STATUSES
+from .netusage import snapshot as netstat_snapshot
 from .trend import build_trend, trend_summary_text
 
 DEFAULT_HOST = "127.0.0.1"
@@ -31,6 +33,7 @@ DEFAULT_DAYS = 7
 DEFAULT_LIMIT = 50
 PAGE_RECENT_LIMIT = 20
 MAX_LIMIT = 200
+DEFAULT_NETSTAT_TOP = 10
 STATUS_LABELS = dict(STATUSES)
 
 __all__ = [
@@ -40,6 +43,7 @@ __all__ = [
     "DEFAULT_LIMIT",
     "PAGE_RECENT_LIMIT",
     "MAX_LIMIT",
+    "DEFAULT_NETSTAT_TOP",
     "make_server",
     "serve_web",
     "render_index",
@@ -253,6 +257,7 @@ def render_index(logs_dir: str | Path, *, days: int = DEFAULT_DAYS,
         rows_html = '<tr><td colspan="5" class="empty">暂无巡检记录</td></tr>'
     trend_url = f"/api/trend?days={clamped_days}&exclude_retests=1"
     incidents_url = f"/api/incidents?limit={DEFAULT_LIMIT}"
+    netstat_url = f"/api/netstat?top={DEFAULT_NETSTAT_TOP}"
     return "\n".join([
         "<!DOCTYPE html>",
         '<html lang="zh-CN">',
@@ -272,6 +277,7 @@ def render_index(logs_dir: str | Path, *, days: int = DEFAULT_DAYS,
         f'<p class="summary">{_esc(summary)}</p>',
         f'<p class="meta">数据接口：<a href="{_esc(trend_url)}">{_esc(trend_url)}</a> · '
         f'<a href="{_esc(incidents_url)}">{_esc(incidents_url)}</a> · '
+        f'<a href="{_esc(netstat_url)}">{_esc(netstat_url)}</a> · '
         '<a href="/healthz">/healthz</a></p>',
         f"<h2>最近 {len(records)} 条记录</h2>",
         "<table><thead><tr><th>时间</th><th>诊断</th><th>可信度</th><th>Trigger</th><th>状态</th></tr></thead>",
@@ -361,6 +367,10 @@ class _NetOpsHandler(BaseHTTPRequestHandler):
         if path == "/api/incidents":
             limit = _query_int(query, "limit", DEFAULT_LIMIT)
             self._send_json(200, incident_records(logs_dir, limit=limit), head_only=head_only)
+            return
+        if path == "/api/netstat":
+            top = _query_int(query, "top", DEFAULT_NETSTAT_TOP)
+            self._send_json(200, netstat_snapshot(top=top), head_only=head_only)
             return
         if path == "/healthz":
             self._send_json(200, {"ok": True, "version": __version__}, head_only=head_only)

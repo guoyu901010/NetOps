@@ -18,12 +18,17 @@ import unittest
 from functools import lru_cache
 from unittest import mock
 
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes as _prim_modes
 
-try:  # cryptography >= 43 moved (deprecated) CFB into decrepit
+try:  # cryptography >= 43 moved (deprecated) CFB/TripleDES into decrepit
     from cryptography.hazmat.decrepit.ciphers import modes as _cfb_modes
 except Exception:  # pragma: no cover - older cryptography
     from cryptography.hazmat.primitives.ciphers import modes as _cfb_modes
+
+try:
+    from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES as _TripleDES
+except Exception:  # pragma: no cover - older cryptography
+    from cryptography.hazmat.primitives.ciphers.algorithms import TripleDES as _TripleDES
 
 from netops.collect import snmp, snmp_v3
 from netops.collect.snmp import (
@@ -71,7 +76,7 @@ AUTH_DIGEST_LEN = {
     "sha384": ("sha384", 32, 48),
     "sha512": ("sha512", 48, 64),
 }
-PRIV_KEY_LEN = {"aes128": 16, "aes192": 24, "aes256": 32}
+PRIV_KEY_LEN = {"aes128": 16, "aes192": 24, "aes256": 32, "des": 16}
 
 FLAG_AUTH = 0x01
 FLAG_PRIV = 0x02
@@ -252,9 +257,33 @@ def _agent_cfb(key, iv, data, *, encrypt):
     return ctx.update(data) + ctx.finalize()
 
 
+def _agent_des_cbc(key8, iv8, data, *, encrypt, pad_byte=0xA5):
+    """Independent single DES-CBC (TripleDES(K,K,K)); pads with pad_byte."""
+    payload = bytes(data)
+    if encrypt:
+        pad = (-len(payload)) % 8
+        payload = payload + bytes([pad_byte]) * pad
+    elif len(payload) % 8 != 0:
+        raise ValueError("DES-CBC ciphertext length must be a multiple of 8")
+    cipher = Cipher(_TripleDES(bytes(key8) * 3), _prim_modes.CBC(bytes(iv8)))
+    ctx = cipher.encryptor() if encrypt else cipher.decryptor()
+    return ctx.update(payload) + ctx.finalize()
+
+
+def _xor8(a, b):
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
 def _agent_encrypt(priv_password, engine_id, auth_protocol, priv_protocol,
                    salt, boots, time_value, plaintext):
     key = _agent_priv_key(priv_password, engine_id, auth_protocol, priv_protocol)
+    if priv_protocol == "des":
+        if salt is None:
+            salt = boots.to_bytes(4, "big") + os.urandom(4)
+        if len(salt) != 8:
+            raise ValueError("DES salt must be 8 bytes")
+        iv = _xor8(key[8:16], salt)  # RFC 3414: pre-IV XOR salt
+        return _agent_des_cbc(key[:8], iv, plaintext, encrypt=True, pad_byte=0xA5)
     iv = salt + boots.to_bytes(4, "big") + time_value.to_bytes(4, "big")
     return _agent_cfb(key, iv, plaintext, encrypt=True)
 
@@ -262,6 +291,11 @@ def _agent_encrypt(priv_password, engine_id, auth_protocol, priv_protocol,
 def _agent_decrypt(priv_password, engine_id, auth_protocol, priv_protocol,
                    salt, boots, time_value, ciphertext):
     key = _agent_priv_key(priv_password, engine_id, auth_protocol, priv_protocol)
+    if priv_protocol == "des":
+        if not isinstance(salt, (bytes, bytearray)) or len(salt) != 8:
+            raise ValueError("DES salt must be 8 bytes")
+        iv = _xor8(key[8:16], salt)
+        return _agent_des_cbc(key[:8], iv, ciphertext, encrypt=False)
     iv = salt + boots.to_bytes(4, "big") + time_value.to_bytes(4, "big")
     return _agent_cfb(key, iv, ciphertext, encrypt=False)
 
@@ -300,7 +334,10 @@ def _encode_agent_message(*, msg_id, flags, engine_id, boots, time_value,
     if want_priv:
         assert want_auth, "USM priv requires auth"
         if salt is None:
-            salt = os.urandom(8)
+            if priv_protocol == "des":
+                salt = boots.to_bytes(4, "big") + os.urandom(4)
+            else:
+                salt = os.urandom(8)
         ciphertext = _agent_encrypt(priv_password, engine_id, auth_protocol,
                                     priv_protocol, salt, boots, time_value, scoped_pdu)
         msg_data = _tlv(0x04, ciphertext)
@@ -323,10 +360,15 @@ def _encode_agent_message(*, msg_id, flags, engine_id, boots, time_value,
     return build(mac)
 
 
-def _parse_plain_scoped(data):
+def _parse_plain_scoped(data, *, allow_trailing=False):
     raw = bytes(data)
     tag, content, end = _read_tlv(raw, 0)
-    assert tag == 0x30 and end == len(raw), "ScopedPDU outer TLV mismatch"
+    assert tag == 0x30, "ScopedPDU outer TLV mismatch"
+    if allow_trailing:
+        # DES-CBC pads to an 8-octet boundary with an arbitrary value.
+        assert 0 <= len(raw) - end <= 7, "bad DES padding length"
+    else:
+        assert end == len(raw), "ScopedPDU outer TLV mismatch"
     return _parse_scoped_wire(content)
 
 
@@ -490,7 +532,7 @@ class FakeV3Agent:
                 self.priv_protocol, req["priv_params"], req["boots"],
                 req["time"], req["encrypted"],
             )
-            return _parse_plain_scoped(plain)
+            return _parse_plain_scoped(plain, allow_trailing=(self.priv_protocol == "des"))
         except Exception:
             return None
 
@@ -704,17 +746,22 @@ class UsmKeyDerivationTests(unittest.TestCase):
     def test_priv_protocol_aliases_des_and_unknown(self):
         cases = [("aes", "aes128"), ("AES-128", "aes128"), ("aes128", "aes128"),
                  ("aes192", "aes192"), ("AES_256", "aes256"),
+                 # RFC 3414 CBC-DES: des / des-cbc / cbc-des aliases.
+                 ("des", "des"), ("DES", "des"), ("des-cbc", "des"),
+                 ("DES_CBC", "des"), ("cbc-des", "des"), (" des ", "des"),
                  ("none", None), ("", None), (" noPriv ", None), (None, None)]
         for raw, expected in cases:
             with self.subTest(raw=raw):
                 self.assertEqual(snmp_v3.normalize_priv_protocol(raw), expected)
-        for bad in ("des", "DES", "3des", "des3"):
+        # 3DES is not a standard USM privacy protocol (RFC 3414 defines DES-CBC).
+        for bad in ("3des", "des3", "tripledes", "DES3", "TripleDES"):
             with self.subTest(bad=bad):
                 with self.assertRaises(SnmpError) as ctx:
                     snmp_v3.normalize_priv_protocol(bad)
                 msg = str(ctx.exception)
-                self.assertIn("暂不支持", msg)
-                self.assertIn("DES", msg)
+                self.assertIn("不是标准", msg)
+                self.assertIn("3DES", msg)
+                self.assertIn("CBC-DES", msg)
                 self.assertIn("aes", msg)
         for bad in ("blowfish", "aes512", 123, True):
             with self.subTest(bad=bad):
@@ -723,6 +770,7 @@ class UsmKeyDerivationTests(unittest.TestCase):
                 msg = str(ctx.exception)
                 self.assertIn("不支持的 SNMPv3 隐私协议", msg)
                 self.assertIn("aes256", msg)
+                self.assertIn("des", msg)
 
     def test_password_to_key_requires_auth_protocol_and_nonempty_password(self):
         with self.assertRaises(SnmpError):
@@ -761,6 +809,37 @@ class UsmKeyDerivationTests(unittest.TestCase):
         base = snmp_v3.derive_key("privpass123", engine, "md5")
         self.assertEqual(extended[:16], base)
         self.assertEqual(extended[16:32], hashlib.md5(base).digest())
+
+    def test_rfc3414_a52_des_privacy_key_truncation_vectors(self):
+        # RFC 3414 A.5.1/A.5.2 sample keyChange results for password "newsyrup"
+        # and engineID 000000000000000000000002 (also the A.3 localization ID).
+        engine = bytes.fromhex("000000000000000000000002")
+        des = snmp_v3._priv_proto_of("des")
+        self.assertEqual(snmp_v3.derive_key("newsyrup", engine, "md5").hex(),
+                         "87021d7bd9d101ba05ea6e3bf9d9bd4a")
+        md5_des = snmp_v3._privacy_key("newsyrup", engine,
+                                       snmp_v3._auth_proto_of("md5"), des)
+        self.assertEqual(md5_des.hex(), "87021d7bd9d101ba05ea6e3bf9d9bd4a")
+        self.assertEqual(len(md5_des), 16)
+        # SHA-1 localizes to 20 octets; RFC 3414 A.5.2 explicitly truncates it
+        # to the first 16 octets for the DES privacy key.
+        self.assertEqual(snmp_v3.derive_key("newsyrup", engine, "sha1").hex(),
+                         "78e2dcce79d59403b58c1bbaa5bff46391f1cd25")
+        sha1_des = snmp_v3._privacy_key("newsyrup", engine,
+                                        snmp_v3._auth_proto_of("sha1"), des)
+        self.assertEqual(sha1_des.hex(), "78e2dcce79d59403b58c1bbaa5bff463")
+        self.assertEqual(len(sha1_des), 16)
+        # Every supported auth hash yields a 16-octet DES secret = localized
+        # key prefix (MD5 is exactly 16; SHA-2 >= 28 is truncated by same rule).
+        for auth in AUTH_DIGEST_LEN:
+            with self.subTest(auth=auth):
+                secret = snmp_v3._privacy_key("privpass123", ENGINE_ID,
+                                              snmp_v3._auth_proto_of(auth), des)
+                self.assertEqual(len(secret), 16)
+                self.assertEqual(secret, snmp_v3.derive_key(
+                    "privpass123", ENGINE_ID, auth)[:16])
+                self.assertEqual(secret, _agent_priv_key("privpass123",
+                                                         ENGINE_ID, auth, "des"))
 
 
 class AesCfbTests(unittest.TestCase):
@@ -804,6 +883,151 @@ class AesCfbTests(unittest.TestCase):
         self.assertIn("cryptography", str(ctx.exception))
 
 
+class DesCbcTests(unittest.TestCase):
+    """RFC 3414 CBC-DES privacy: known vectors, salt/IV, padding, key rules."""
+
+    def test_single_des_and_cbc_known_vectors(self):
+        # Known single-DES block vector: one CBC block with IV=0 equals ECB.
+        key = bytes.fromhex("133457799BBCDFF1")
+        self.assertEqual(
+            snmp_v3.des_cbc_encrypt(key, bytes(8),
+                                    bytes.fromhex("0123456789ABCDEF")).hex(),
+            "85e813540f0ab405")
+        self.assertEqual(
+            snmp_v3.des_cbc_decrypt(key, bytes(8),
+                                    bytes.fromhex("85e813540f0ab405")).hex(),
+            "0123456789abcdef")
+        # NIST/FIPS 81 DES-CBC example (3 blocks, no padding needed).
+        key2 = bytes.fromhex("0123456789ABCDEF")
+        iv2 = bytes.fromhex("1234567890ABCDEF")
+        plaintext = b"Now is the time for all "
+        ciphertext = bytes.fromhex(
+            "e5c7cdde872bf27c43e934008c389c0f683788499a7c05f6")
+        self.assertEqual(len(plaintext), 24)
+        self.assertEqual(snmp_v3.des_cbc_encrypt(key2, iv2, plaintext), ciphertext)
+        self.assertEqual(snmp_v3.des_cbc_decrypt(key2, iv2, ciphertext), plaintext)
+
+    def test_des_cbc_padding_roundtrip_and_validation(self):
+        key = bytes(range(8))
+        iv = bytes(range(8, 16))
+        for size in range(0, 25):
+            data = bytes((i * 7) & 0xFF for i in range(size))
+            with self.subTest(size=size):
+                ct = snmp_v3.des_cbc_encrypt(key, iv, data)
+                self.assertEqual(len(ct) % 8, 0)
+                self.assertEqual(len(ct), ((size + 7) // 8) * 8)
+                plain = snmp_v3.des_cbc_decrypt(key, iv, ct)
+                self.assertEqual(plain[:size], data)
+                self.assertEqual(plain[size:], b"\x00" * (len(ct) - size))
+        # Already a multiple of 8: no extra full pad block is added.
+        self.assertEqual(len(snmp_v3.des_cbc_encrypt(key, iv, bytes(8))), 8)
+        self.assertEqual(snmp_v3.des_cbc_encrypt(key, iv, b""), b"")
+        self.assertEqual(snmp_v3.des_cbc_decrypt(key, iv, b""), b"")
+        # Ciphertext must be an integral multiple of 8 octets (RFC 3414 §8.1.1.3).
+        for bad in (b"x", b"1234567", b"123456789", bytes(15)):
+            with self.subTest(bad_len=len(bad)):
+                with self.assertRaises(SnmpError) as ctx:
+                    snmp_v3.des_cbc_decrypt(key, iv, bad)
+                self.assertIn("8 的整数倍", str(ctx.exception))
+        bad_params = [(b"", iv), (b"short", iv), (bytes(9), iv), ("k" * 8, iv),
+                      (key, b""), (key, b"short"), (key, "i" * 8)]
+        for bad_key, bad_iv in bad_params:
+            with self.subTest(bad_key=repr(bad_key), bad_iv=repr(bad_iv)):
+                with self.assertRaises(SnmpError):
+                    snmp_v3.des_cbc_encrypt(bad_key, bad_iv, b"x")
+                with self.assertRaises(SnmpError):
+                    snmp_v3.des_cbc_decrypt(bad_key, bad_iv, bytes(8))
+        for fn in (snmp_v3.des_cbc_encrypt, snmp_v3.des_cbc_decrypt):
+            with self.assertRaises(SnmpError):
+                fn(key, iv, "notbytes")
+
+    def test_des_crypto_failure_without_cryptography_is_clear_chinese_error(self):
+        with mock.patch.object(
+                snmp_v3, "_require_des",
+                side_effect=SnmpError("SNMPv3 DES 隐私加密需要 cryptography 依赖")), \
+                self.assertRaises(SnmpError) as ctx:
+            snmp_v3.des_cbc_encrypt(bytes(8), bytes(8), b"abc")
+        self.assertIn("cryptography", str(ctx.exception))
+
+    def test_des_key_preiv_salt_iv_rules_rfc3414(self):
+        # RFC 3414 A.5.2 SHA-1 localized privacy key -> 16-octet DES secret.
+        secret = bytes.fromhex("78e2dcce79d59403b58c1bbaa5bff463")
+        salt = snmp_v3._des_salt(7, 0x01020304)
+        self.assertEqual(salt, bytes.fromhex("0000000701020304"))
+        des_key, iv = snmp_v3._des_key_iv(secret, salt)
+        self.assertEqual(des_key, bytes.fromhex("78e2dcce79d59403"))
+        expected_iv = _xor8(bytes.fromhex("b58c1bbaa5bff463"), salt)
+        self.assertEqual(iv, expected_iv)
+        # IV changes with salt (boots/local counter); the DES key does not.
+        salt2 = snmp_v3._des_salt(7, 0x01020305)
+        self.assertEqual(snmp_v3._des_key_iv(secret, salt2)[0], des_key)
+        self.assertNotEqual(snmp_v3._des_key_iv(secret, salt2)[1], iv)
+        self.assertNotEqual(snmp_v3._des_salt(8, 0x01020304), salt)
+        for boots, local in ((-1, 0), (0x80000000, 0), (7, -1), (7, 0x100000000),
+                             (True, 0), (7, False)):
+            with self.subTest(boots=boots, local=local):
+                with self.assertRaises(SnmpError):
+                    snmp_v3._des_salt(boots, local)
+        with self.assertRaises(SnmpError):
+            snmp_v3._des_key_iv(secret[:15], salt)
+        with self.assertRaises(SnmpError):
+            snmp_v3._des_key_iv(secret, salt[:7])
+        for bad in (b"", b"short", bytes(9), "12345678"):
+            with self.subTest(bad_salt=bad):
+                with self.assertRaises(SnmpError) as ctx:
+                    snmp_v3._require_8byte_salt(bad, "DES")
+                self.assertIn("8 字节", str(ctx.exception))
+
+    def test_des_scoped_pdu_decrypt_ignores_arbitrary_padding(self):
+        scoped = _scoped_get(context=b"des-ctx", request_id=91)
+        secret = bytes.fromhex("78e2dcce79d59403b58c1bbaa5bff463")
+        salt = snmp_v3._des_salt(AGENT_BOOTS, 0x12345678)
+        des_key, iv = snmp_v3._des_key_iv(secret, salt)
+        # Independent CBC encryption pads with 0xA5 (RFC 3414: pad value is
+        # irrelevant; decryption ignores it).
+        ciphertext = _agent_des_cbc(des_key, iv, scoped, encrypt=True, pad_byte=0xA5)
+        self.assertEqual(len(ciphertext) % 8, 0)
+        self.assertGreaterEqual(len(ciphertext), len(scoped))
+        self.assertLess(len(ciphertext) - len(scoped), 8)
+        out = snmp_v3.decrypt_scoped_pdu(
+            ciphertext, engine_boots=AGENT_BOOTS, engine_time=1234,
+            priv_params=salt, priv_key=secret, priv_protocol="des-cbc",
+        )
+        self.assertEqual((out.context_engine_id, out.context_name,
+                          out.pdu_type, out.request_id),
+                         (ENGINE_ID, b"des-ctx", PDU_GET, 91))
+        self.assertEqual([(vb.oid, vb.value) for vb in out.varbinds],
+                         [(OID_SYS_DESCR, None)])
+        # 8..15 trailing octets exceed the 0..7 padding allowance -> rejected.
+        with self.assertRaises(SnmpError):
+            snmp_v3.decrypt_scoped_pdu(
+                ciphertext + bytes(8), engine_boots=AGENT_BOOTS,
+                engine_time=1234, priv_params=salt, priv_key=secret,
+                priv_protocol="des",
+            )
+        # Wrong DES secret -> clear Chinese SnmpError (garbage ScopedPDU).
+        with self.assertRaises(SnmpError) as ctx:
+            snmp_v3.decrypt_scoped_pdu(
+                ciphertext, engine_boots=AGENT_BOOTS, engine_time=1234,
+                priv_params=salt, priv_key=bytes(16), priv_protocol="des",
+            )
+        self.assertIn("解密", str(ctx.exception))
+        # Ciphertext length not a multiple of 8 -> rejected by DES-CBC.
+        with self.assertRaises(SnmpError) as ctx:
+            snmp_v3.decrypt_scoped_pdu(
+                ciphertext + b"\x00", engine_boots=AGENT_BOOTS,
+                engine_time=1234, priv_params=salt, priv_key=secret,
+                priv_protocol="des",
+            )
+        self.assertIn("8 的整数倍", str(ctx.exception))
+        # Invalid salt length for DES is a clear error.
+        with self.assertRaises(SnmpError) as ctx:
+            snmp_v3.decrypt_scoped_pdu(
+                ciphertext, engine_boots=AGENT_BOOTS, engine_time=1234,
+                priv_params=b"short", priv_key=secret, priv_protocol="des",
+            )
+        self.assertIn("8 字节", str(ctx.exception))
+
 class SnmpV3ConfigTests(unittest.TestCase):
     def test_from_mapping_resolves_canonical_names_aliases_and_levels(self):
         cfg = snmp_v3.SnmpV3Config.from_mapping({
@@ -841,6 +1065,15 @@ class SnmpV3ConfigTests(unittest.TestCase):
             "auth_password": "otherpass123"})
         self.assertEqual((both.user, both.auth_protocol), ("alice", "md5"))
         self.assertEqual(both.auth_password, b"authpass123")
+        # RFC 3414 DES-CBC via the des-cbc alias resolves to authPriv "des".
+        des_cfg = snmp_v3.SnmpV3Config.from_mapping({
+            "snmp_v3_user": "alice", "snmp_v3_auth_protocol": "sha1",
+            "snmp_v3_auth_password": "authpass123",
+            "snmp_v3_priv_protocol": "DES-CBC",
+            "snmp_v3_priv_password": "privpass123"})
+        self.assertEqual((des_cfg.priv_protocol, des_cfg.security_level),
+                         ("des", "authPriv"))
+        self.assertTrue(des_cfg.has_auth and des_cfg.has_priv)
         # bytes user / context; None context -> empty.
         bytes_cfg = snmp_v3.SnmpV3Config(user=b"alice", auth_protocol=None,
                                          priv_protocol=None, context=None)
@@ -905,10 +1138,21 @@ class SnmpV3ConfigTests(unittest.TestCase):
             ({"snmp_v3_user": "alice", "snmp_v3_priv_protocol": "aes256",
               "snmp_v3_priv_password": "privpass123"},
              ["认证", "noAuthPriv", "snmp_v3_auth_protocol"]),
+            # DES is authPriv-only as well: priv without auth is rejected clearly.
+            ({"snmp_v3_user": "alice", "snmp_v3_priv_protocol": "des",
+              "snmp_v3_priv_password": "privpass123"},
+             ["认证", "noAuthPriv", "snmp_v3_auth_protocol"]),
+            ({"snmp_v3_user": "alice", "snmp_v3_priv_protocol": "des-cbc",
+              "snmp_v3_priv_password": "privpass123"},
+             ["认证", "noAuthPriv", "des"]),
             ({"snmp_v3_user": "alice", "snmp_v3_auth_protocol": "sha256",
               "snmp_v3_auth_password": "authpass123",
               "snmp_v3_priv_protocol": "aes256"},
              ["aes256", "snmp_v3_priv_password"]),
+            ({"snmp_v3_user": "alice", "snmp_v3_auth_protocol": "sha1",
+              "snmp_v3_auth_password": "authpass123",
+              "snmp_v3_priv_protocol": "des-cbc"},
+             ["des", "snmp_v3_priv_password"]),
             ({"snmp_v3_user": "alice", "snmp_v3_auth_protocol": "sha256",
               "snmp_v3_auth_password": "authpass123",
               "snmp_v3_priv_password": "privpass123"},
@@ -930,9 +1174,9 @@ class SnmpV3ConfigTests(unittest.TestCase):
              ["不支持的 SNMPv3 隐私协议", "none/aes"]),
             ({"snmp_v3_user": "alice", "snmp_v3_auth_protocol": "sha256",
               "snmp_v3_auth_password": "authpass123",
-              "snmp_v3_priv_protocol": "des",
+              "snmp_v3_priv_protocol": "3des",
               "snmp_v3_priv_password": "privpass123"},
-             ["暂不支持", "DES", "aes"]),
+             ["不是标准", "3DES", "CBC-DES", "aes"]),
         ]
         for mapping, expected_parts in cases:
             with self.subTest(mapping=list(mapping)):
@@ -960,7 +1204,7 @@ class SnmpV3ConfigTests(unittest.TestCase):
              "send_fn": boom},
             {"host": "192.0.2.1", "snmp_version": "3", "snmp_v3_user": "alice",
              "snmp_v3_auth_protocol": "sha256", "snmp_v3_auth_password": "authpass123",
-             "snmp_v3_priv_protocol": "des", "snmp_v3_priv_password": "privpass123",
+             "snmp_v3_priv_protocol": "3des", "snmp_v3_priv_password": "privpass123",
              "send_fn": boom},
         ]
         for conf in bad_confs:
@@ -1133,6 +1377,15 @@ class V3MessageCodecTests(unittest.TestCase):
             {"msg_flags": 0x07, "auth_protocol": "sha256",
              "auth_password": "authpass123", "priv_protocol": "aes128",
              "priv_password": "privpass123", "salt": "12345678"},
+            {"msg_flags": 0x07, "auth_protocol": "sha1",
+             "auth_password": "authpass123", "priv_protocol": "des",
+             "priv_password": "privpass123", "salt": b"short"},
+            {"msg_flags": 0x07, "auth_protocol": "sha1",
+             "auth_password": "authpass123", "priv_protocol": "3des",
+             "priv_password": "privpass123"},
+            {"msg_flags": 0x07, "auth_protocol": "sha256",
+             "auth_password": "authpass123", "priv_protocol": "des",
+             "priv_password": "privpass123", "salt": "12345678"},
         ]
         for overrides in auth_flag_cases:
             with self.subTest(overrides=list(overrides)):
@@ -1205,10 +1458,17 @@ class V3MessageCodecTests(unittest.TestCase):
                   ("sha1", "aes256"), ("sha224", "aes192"),
                   ("sha256", "aes128"), ("sha256", "aes192"),
                   ("sha256", "aes256"), ("sha384", "aes256"),
-                  ("sha512", "aes256")]
+                  ("sha512", "aes256"),
+                  # RFC 3414 DES-CBC: DES secret is the localized privacy key
+                  # truncated to 16 octets; salt = boots(4) || local32(4).
+                  ("md5", "des"), ("sha1", "des"), ("sha224", "des"),
+                  ("sha256", "des"), ("sha384", "des"), ("sha512", "des")]
         for auth, priv in combos:
             with self.subTest(auth=auth, priv=priv):
-                salt = bytes(range(1, 9))
+                if priv == "des":
+                    salt = snmp_v3._des_salt(9, 0x01020304)
+                else:
+                    salt = bytes(range(1, 9))
                 msg = snmp_v3.encode_v3_message(
                     msg_id=55, msg_flags=0x07, engine_id=ENGINE_ID,
                     engine_boots=9, engine_time=1234, user_name="alice",
@@ -1220,14 +1480,28 @@ class V3MessageCodecTests(unittest.TestCase):
                 self.assertEqual(wire["msg_data_tag"], 0x04)
                 self.assertIsNone(wire["scoped"])
                 self.assertEqual(wire["priv_params"], salt)
-                self.assertEqual(len(wire["encrypted"]), len(scoped))
+                if priv == "des":
+                    # DES-CBC pads the ScopedPDU to an 8-octet boundary.
+                    self.assertEqual(len(wire["encrypted"]) % 8, 0)
+                    self.assertGreaterEqual(len(wire["encrypted"]), len(scoped))
+                    self.assertLess(len(wire["encrypted"]) - len(scoped), 8)
+                else:
+                    self.assertEqual(len(wire["encrypted"]), len(scoped))
                 # Independent decryption with the agent-side USM keys/IV.
                 key = _agent_priv_key("privpass123", ENGINE_ID, auth, priv)
                 self.assertEqual(len(key), PRIV_KEY_LEN[priv])
                 plain = _agent_decrypt("privpass123", ENGINE_ID, auth, priv,
                                        salt, 9, 1234, wire["encrypted"])
-                self.assertEqual(plain, scoped)
-                inner = _parse_plain_scoped(plain)
+                if priv == "des":
+                    # The independent agent padded with 0xA5 (pad value is
+                    # irrelevant per RFC 3414); the ScopedPDU prefix matches.
+                    self.assertEqual(plain[:len(scoped)], scoped)
+                    self.assertEqual(len(plain) % 8, 0)
+                    self.assertTrue(0 <= len(plain) - len(scoped) < 8)
+                    inner = _parse_plain_scoped(plain, allow_trailing=True)
+                else:
+                    self.assertEqual(plain, scoped)
+                    inner = _parse_plain_scoped(plain)
                 self.assertEqual((inner["context_name"], inner["pdu_type"],
                                   inner["request_id"]),
                                  (b"ctx-enc", PDU_GET, 88))
@@ -1267,6 +1541,65 @@ class V3MessageCodecTests(unittest.TestCase):
             priv_protocol="aes128", priv_password="privpass123")
         self.assertNotEqual(first, second)
         self.assertEqual(len(_parse_v3_wire(first)["priv_params"]), 8)
+
+    def test_encode_v3_message_des_cbc_iv_padding_and_auto_salt(self):
+        scoped = _scoped_get(context=b"des-ctx", request_id=93)
+        salt = snmp_v3._des_salt(7, 0x01020304)
+        self.assertEqual(salt, bytes.fromhex("0000000701020304"))
+        msg = snmp_v3.encode_v3_message(
+            msg_id=61, msg_flags=0x07, engine_id=ENGINE_ID,
+            engine_boots=7, engine_time=100000, user_name="alice",
+            scoped_pdu=scoped, auth_protocol="md5",
+            auth_password="authpass123", priv_protocol="des-cbc",
+            priv_password="privpass123", salt=salt,
+        )
+        wire = _parse_v3_wire(msg)
+        self.assertEqual(wire["msg_data_tag"], 0x04)
+        self.assertEqual(wire["priv_params"], salt)
+        self.assertEqual(len(wire["encrypted"]) % 8, 0)
+        self.assertGreaterEqual(len(wire["encrypted"]), len(scoped))
+        self.assertLess(len(wire["encrypted"]) - len(scoped), 8)
+        # Independent DES-CBC decryption: 16-octet secret = first 16 of the
+        # MD5-localized privacy key; DES key = secret[0:8]; IV = secret[8:16]
+        # XOR salt (RFC 3414 §8.1.1.1).
+        secret = _agent_priv_key("privpass123", ENGINE_ID, "md5", "des")
+        self.assertEqual(len(secret), 16)
+        des_key, iv = secret[:8], _xor8(secret[8:16], salt)
+        plain = _agent_des_cbc(des_key, iv, wire["encrypted"], encrypt=False)
+        self.assertEqual(plain[:len(scoped)], scoped)
+        inner = _parse_plain_scoped(plain, allow_trailing=True)
+        self.assertEqual((inner["context_name"], inner["pdu_type"],
+                          inner["request_id"]), (b"des-ctx", PDU_GET, 93))
+        decoded = snmp_v3.decode_v3_message(msg)
+        self.assertIsNone(decoded.scoped_pdu)
+        self.assertEqual(decoded.msg_data_tag, 0x04)
+        self.assertEqual(decoded.security.priv_params, salt)
+        out = snmp_v3.decrypt_scoped_pdu(
+            decoded.encrypted_pdu, engine_boots=7, engine_time=100000,
+            priv_params=decoded.security.priv_params, priv_key=secret,
+            priv_protocol="des-cbc",
+        )
+        self.assertEqual((out.context_engine_id, out.context_name,
+                          out.pdu_type, out.request_id),
+                         (ENGINE_ID, b"des-ctx", PDU_GET, 93))
+        # Without an explicit salt the encoder uses engineBoots(4) || random(4).
+        auto = snmp_v3.encode_v3_message(
+            msg_id=62, msg_flags=0x07, engine_id=ENGINE_ID,
+            engine_boots=7, engine_time=100000, user_name="alice",
+            scoped_pdu=scoped, auth_protocol="sha1",
+            auth_password="authpass123", priv_protocol="des",
+            priv_password="privpass123",
+        )
+        auto_wire = _parse_v3_wire(auto)
+        self.assertEqual(len(auto_wire["priv_params"]), 8)
+        self.assertEqual(auto_wire["priv_params"][:4], (7).to_bytes(4, "big"))
+        self.assertEqual(len(auto_wire["encrypted"]) % 8, 0)
+        # The 16-octet DES secret for SHA-1 is the first 16 of its 20-octet
+        # localized privacy key (RFC 3414 A.5.2).
+        sha1_secret = _agent_priv_key("privpass123", ENGINE_ID, "sha1", "des")
+        self.assertEqual(len(sha1_secret), 16)
+        self.assertEqual(sha1_secret,
+                         snmp_v3.derive_key("privpass123", ENGINE_ID, "sha1")[:16])
 
     def test_decode_v3_message_rejects_malformed_and_truncated(self):
         valid = snmp_v3.encode_v3_message(
@@ -1368,8 +1701,9 @@ class SnmpV3CollectEndToEndTests(unittest.TestCase):
         d = decide(ev, table_path=TABLE)
         self.assertEqual(d["diagnosis"], "正常")
         self.assertEqual(d["confidence"], "high")
-        # 1 discovery probe + 1 scalar GET + 11 IF-MIB + 6 L2 column walks.
-        self.assertEqual(len(agent.requests), 19)
+        # 1 discovery probe + 1 scalar GET + 11 IF-MIB + 7 L2 column walks
+        # (bridge map, STP enable/state, PVID, VLAN name/egress/untagged).
+        self.assertEqual(len(agent.requests), 20)
         first = agent.requests[0]
         self.assertEqual((first["engine_id"], first["boots"], first["time"]),
                          (b"", 0, 0))
@@ -1392,7 +1726,7 @@ class SnmpV3CollectEndToEndTests(unittest.TestCase):
             self.assertLessEqual(abs(req["time"] - AGENT_TIME), 60)
             self.assertIsNotNone(req["scoped"])
         self.assertEqual(sum(1 for r in agent.requests[1:] if r["pdu_type"] == PDU_GET), 1)
-        self.assertEqual(sum(1 for r in agent.requests[1:] if r["pdu_type"] == PDU_GETBULK), 17)
+        self.assertEqual(sum(1 for r in agent.requests[1:] if r["pdu_type"] == PDU_GETBULK), 18)
         blob = json.dumps(ev, ensure_ascii=False)
         for secret in ("authpass123", "privpass123", "snmp_v3", "community", "alice"):
             self.assertNotIn(secret, blob)
@@ -1407,7 +1741,7 @@ class SnmpV3CollectEndToEndTests(unittest.TestCase):
         self.assertEqual(ev["errors"], [])
         self.assertEqual(ev["warnings"], [])
         self.assertEqual(decide(ev, table_path=TABLE)["diagnosis"], "正常")
-        self.assertEqual(len(agent.requests), 19)
+        self.assertEqual(len(agent.requests), 20)
         first = agent.requests[0]
         self.assertEqual((first["engine_id"], first["boots"], first["time"]),
                          (b"", 0, 0))
@@ -1441,7 +1775,7 @@ class SnmpV3CollectEndToEndTests(unittest.TestCase):
         self.assertEqual(ev["warnings"], [])
         d = decide(ev, table_path=TABLE)
         self.assertEqual((d["diagnosis"], d["confidence"]), ("正常", "high"))
-        self.assertEqual(len(agent.requests), 19)
+        self.assertEqual(len(agent.requests), 20)
         first = agent.requests[0]
         self.assertEqual((first["engine_id"], first["flags"]), (b"", 0x04))
         for req in agent.requests[1:]:
@@ -1461,6 +1795,46 @@ class SnmpV3CollectEndToEndTests(unittest.TestCase):
                        "ctx-7", "respSalt"):
             self.assertNotIn(secret, blob)
 
+    def test_v3_authpriv_des_collect_end_to_end_with_context(self):
+        agent = _agent(auth_protocol="sha1", auth_password="authpass123",
+                       priv_protocol="des", priv_password="privpass123")
+        conf = _auth_v3_device(agent, snmp_v3_auth_protocol="sha1",
+                               snmp_v3_auth_password="authpass123",
+                               snmp_v3_priv_protocol="des-cbc",
+                               snmp_v3_priv_password="privpass123",
+                               snmp_v3_context="des-ctx")
+        ev = collect_snmp(conf)
+        self._assert_same_as_v2(ev)
+        self.assertEqual(ev["errors"], [])
+        self.assertEqual(ev["warnings"], [])
+        d = decide(ev, table_path=TABLE)
+        self.assertEqual((d["diagnosis"], d["confidence"]), ("正常", "high"))
+        self.assertEqual(len(agent.requests), 20)
+        first = agent.requests[0]
+        self.assertEqual((first["engine_id"], first["flags"]), (b"", 0x04))
+        for req in agent.requests[1:]:
+            self.assertEqual(req["flags"], 0x07)  # auth + priv + reportable
+            self.assertEqual(req["engine_id"], ENGINE_ID)
+            self.assertEqual(req["boots"], AGENT_BOOTS)
+            self.assertEqual(req["user_name"], b"alice")
+            self.assertEqual(len(req["auth_params"]), 12)  # HMAC-SHA-96
+            self.assertEqual(len(req["priv_params"]), 8)
+            # RFC 3414 DES salt: engineBoots in the first 4 octets.
+            self.assertEqual(req["priv_params"][:4],
+                             AGENT_BOOTS.to_bytes(4, "big"))
+            self.assertIsNotNone(req["encrypted"])
+            self.assertEqual(len(req["encrypted"]) % 8, 0)
+            # The agent decrypted it; the configured context was carried.
+            self.assertIsNotNone(req["scoped"])
+            self.assertEqual(req["context_name"], b"des-ctx")
+            self.assertIn(req["pdu_type"], (PDU_GET, PDU_GETBULK))
+        salts = [r["priv_params"] for r in agent.requests[1:]]
+        self.assertEqual(len(set(salts)), len(salts))  # counter never repeats
+        blob = json.dumps(ev, ensure_ascii=False)
+        for secret in ("authpass123", "privpass123", "snmp_v3", "community",
+                       "des-ctx"):
+            self.assertNotIn(secret, blob)
+
     def test_v3_collect_reads_cfg_sections_with_device_override(self):
         # Case 1: all v3 settings come from cfg["snmp"] fallback sections.
         agent = _agent(auth_protocol="sha1", auth_password="authpass123",
@@ -1478,7 +1852,7 @@ class SnmpV3CollectEndToEndTests(unittest.TestCase):
                            "send_fn": agent}, cfg)
         self.assertEqual(ev["errors"], [])
         self.assertEqual(ev["warnings"], [])
-        self.assertEqual(len(agent.requests), 19)
+        self.assertEqual(len(agent.requests), 20)
         for req in agent.requests[1:]:
             self.assertEqual(req["flags"], 0x07)
             self.assertEqual(req["context_name"], b"cfg-ctx")
@@ -1568,12 +1942,16 @@ class SnmpV3ProtocolEndToEndTests(unittest.TestCase):
                   ("sha1", "aes256"), ("sha224", "aes192"),
                   ("sha256", "aes128"), ("sha256", "aes192"),
                   ("sha256", "aes256"), ("sha384", "aes256"),
-                  ("sha512", "aes256")]
+                  ("sha512", "aes256"),
+                  # RFC 3414 CBC-DES end-to-end with each auth protocol.
+                  ("md5", "des"), ("sha1", "des"), ("sha224", "des"),
+                  ("sha256", "des"), ("sha384", "des"), ("sha512", "des")]
         for auth, priv in combos:
             with self.subTest(auth=auth, priv=priv):
                 agent = _agent(auth_protocol=auth, auth_password="authpass123",
                                priv_protocol=priv, priv_password="privpass123",
-                               response_salt=bytes(range(8)))
+                               response_salt=(None if priv == "des"
+                                              else bytes(range(8))))
                 mapping = _v3_mapping(
                     auth_protocol=auth, auth_password="authpass123",
                     priv_protocol=priv, priv_password="privpass123",
@@ -1588,8 +1966,13 @@ class SnmpV3ProtocolEndToEndTests(unittest.TestCase):
                 self.assertEqual(get["flags"], 0x07)
                 self.assertEqual(get["engine_id"], ENGINE_ID)
                 self.assertEqual(len(get["auth_params"]), AUTH_DIGEST_LEN[auth][1])
-                # 8-byte random salt chosen by the client for this request.
+                # msgPrivacyParameters is 8 octets: AES random salt, or
+                # RFC 3414 DES salt = engineBoots(4) || local counter(4).
                 self.assertEqual(len(get["priv_params"]), 8)
+                if priv == "des":
+                    self.assertEqual(get["priv_params"][:4],
+                                     AGENT_BOOTS.to_bytes(4, "big"))
+                    self.assertEqual(len(get["encrypted"]) % 8, 0)
                 self.assertIsNotNone(get["encrypted"])
                 self.assertIsNotNone(get["scoped"])
                 self.assertEqual(get["context_name"], b"ctx-e2e")
@@ -1691,6 +2074,39 @@ class SnmpV3ProtocolEndToEndTests(unittest.TestCase):
         self.assertTrue(all(r["flags"] == 0x05 for r in agent.requests[1:]))
         self.assertTrue(all(r["pdu_type"] == PDU_GET for r in agent.requests))
         self.assertEqual(session._current_engine_time() >= AGENT_TIME, True)
+
+    def test_v3_des_session_salt_uses_boots_and_incrementing_counter(self):
+        agent = _agent(auth_protocol="sha1", auth_password="authpass123",
+                       priv_protocol="des", priv_password="privpass123")
+        cfg = snmp_v3.SnmpV3Config.from_mapping(
+            _v3_mapping(auth_protocol="sha1", auth_password="authpass123",
+                        priv_protocol="des", priv_password="privpass123"))
+        session = snmp_v3.SnmpV3Session(cfg, agent, retries=0, timeout=1.0,
+                                        target="192.0.2.10:161")
+        out1 = snmp_get(self.HOST, None, [OID_SYS_DESCR], version="3",
+                        v3=session)
+        out2 = snmp_get(self.HOST, None, [OID_SYS_NAME], version="3",
+                        v3=session)
+        self.assertEqual(out1, {OID_SYS_DESCR: SYS_DESCR})
+        self.assertEqual(out2, {OID_SYS_NAME: SYS_NAME})
+        self.assertEqual(len(agent.requests), 3)  # discovery + 2 DES GETs
+        salts = [r["priv_params"] for r in agent.requests[1:]]
+        boots_bytes = AGENT_BOOTS.to_bytes(4, "big")
+        self.assertEqual([s[:4] for s in salts], [boots_bytes, boots_bytes])
+        self.assertEqual(len(salts[0]), 8)
+        local0 = int.from_bytes(salts[0][4:], "big")
+        local1 = int.from_bytes(salts[1][4:], "big")
+        self.assertEqual(local1, (local0 + 1) & 0xFFFFFFFF)
+        self.assertEqual(session._des_local, (local1 + 1) & 0xFFFFFFFF)
+        # The agent decrypted both requests; the wire ciphertexts differ and
+        # each is a multiple of 8 octets (CBC padding).
+        for req in agent.requests[1:]:
+            self.assertEqual(req["flags"], 0x07)
+            self.assertEqual(len(req["encrypted"]) % 8, 0)
+            self.assertEqual(req["pdu_type"], PDU_GET)
+            self.assertIsNotNone(req["scoped"])
+        self.assertEqual(session.security_level, "authPriv")
+        self.assertEqual(session.config.priv_protocol, "des")
 
     def test_v3_session_rejects_bad_transport_and_arguments(self):
         cfg = snmp_v3.SnmpV3Config(user="alice")
@@ -1805,6 +2221,18 @@ class SnmpV3ProtocolEndToEndTests(unittest.TestCase):
              dict(auth_protocol="sha256", auth_password="authpass123",
                   priv_protocol="aes128", priv_password="privpass123"),
              ["解密失败", "usmStatsDecryptionErrors", "snmp_v3_priv_protocol"]),
+            ("wrong-des-priv-password",
+             dict(auth_protocol="sha1", auth_password="authpass123",
+                  priv_protocol="des", priv_password="privpass123"),
+             dict(auth_protocol="sha1", auth_password="authpass123",
+                  priv_protocol="des", priv_password="WrongPrivPass999"),
+             ["解密失败", "usmStatsDecryptionErrors", "snmp_v3_priv_password"]),
+            ("wrong-des-priv-protocol",
+             dict(auth_protocol="sha1", auth_password="authpass123",
+                  priv_protocol="des", priv_password="privpass123"),
+             dict(auth_protocol="sha1", auth_password="authpass123",
+                  priv_protocol="aes128", priv_password="privpass123"),
+             ["解密失败", "usmStatsDecryptionErrors", "snmp_v3_priv_protocol"]),
             ("unsupported-sec-level",
              dict(auth_protocol="sha256", auth_password="authpass123"),
              dict(user="alice"),  # client noAuthNoPriv vs agent authNoPriv
@@ -1827,7 +2255,7 @@ class SnmpV3ProtocolEndToEndTests(unittest.TestCase):
                 self.assertEqual(len(agent.requests), 2)
 
     def test_v3_tampered_response_auth_is_rejected(self):
-        for priv_protocol in (None, "aes128"):
+        for priv_protocol in (None, "aes128", "des"):
             with self.subTest(priv_protocol=priv_protocol):
                 agent = _agent(auth_protocol="sha256",
                                auth_password="authpass123",

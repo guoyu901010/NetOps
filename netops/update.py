@@ -1,9 +1,15 @@
-"""NetOps update helper: check GitHub Releases and download + sha256-verify assets.
+"""NetOps update helper: check releases, download + verify assets, launch Setup.
 
-Read-only with respect to the local installation: this module never runs an
-installer, never replaces files and never modifies configuration. It only
-queries the GitHub Releases API and (optionally) downloads one release asset
-into a caller-chosen directory after verifying its SHA-256 digest.
+Checking and downloading are read-only with respect to the local installation:
+:func:`check_update` only queries the GitHub Releases API and
+:func:`download_update` only writes a verified asset into a caller-chosen
+directory. Nothing here executes an installer automatically.
+
+The verified Inno Setup installer is launched only through the explicit
+helpers :func:`prepare_installer` / :func:`launch_installer` /
+:func:`install_update`, which the CLI reaches solely through the explicit
+``update --install`` flag. Options for the silent mode are passed as separate
+argv entries to ``subprocess.Popen`` (never ``shell=True``).
 
 Only the Python standard library is used so the CLI stays dependency-free.
 """
@@ -14,6 +20,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import tempfile
 import urllib.error
 import urllib.parse
@@ -29,6 +36,9 @@ USER_AGENT = f"NetOps/{__version__} (+https://github.com/guoyu901010/NetOps)"
 DEFAULT_CHECK_TIMEOUT = 10.0
 DEFAULT_DOWNLOAD_TIMEOUT = 30.0
 SUMS_ASSET_NAME = "SHA256SUMS.txt"
+SETUP_ASSET_EXAMPLE = "NetOps-Setup.exe"
+TEMP_UPDATE_DIR_NAME = "NetOps-Update"
+INSTALLER_SILENT_ARGS = ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
 
 _VERSION_RE = re.compile(r"^[vV]?(\d+)\.(\d+)\.(\d+)$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -38,9 +48,15 @@ __all__ = [
     "DEFAULT_CHECK_TIMEOUT",
     "DEFAULT_DOWNLOAD_TIMEOUT",
     "SUMS_ASSET_NAME",
+    "SETUP_ASSET_EXAMPLE",
+    "TEMP_UPDATE_DIR_NAME",
+    "INSTALLER_SILENT_ARGS",
     "UpdateError",
     "check_update",
     "download_update",
+    "prepare_installer",
+    "launch_installer",
+    "install_update",
     "format_update_text",
 ]
 
@@ -370,6 +386,141 @@ def download_update(release: dict[str, Any], dest_dir: str | os.PathLike[str], *
             except OSError:
                 pass
     return {"path": str(destination), "sha256": actual, "size": len(data)}
+
+
+def _find_setup_asset(assets: list[Any]) -> tuple[dict[str, Any], str]:
+    """Pick the Setup installer asset (name contains ``setup`` and ends ``.exe``)."""
+    candidates: list[tuple[dict[str, Any], str]] = []
+    for asset in assets:
+        if not isinstance(asset, dict) or not asset.get("name"):
+            continue
+        try:
+            base = _safe_basename(asset.get("name"))
+        except UpdateError:
+            continue
+        lowered = base.lower()
+        if lowered.endswith(".exe") and "setup" in lowered:
+            candidates.append((asset, base))
+    if not candidates:
+        names = "、".join(
+            str(a.get("name")) for a in assets
+            if isinstance(a, dict) and a.get("name")
+        ) or "（无）"
+        raise UpdateError(
+            f"Release 中没有可用的 Setup 安装器资产（需要文件名包含 setup 且以 .exe 结尾，"
+            f"例如 {SETUP_ASSET_EXAMPLE}；可用：{names}）"
+        )
+    for asset, base in candidates:
+        if base.lower() == SETUP_ASSET_EXAMPLE.lower():
+            return asset, base
+    return candidates[0]
+
+
+def prepare_installer(release: dict[str, Any],
+                      dest_dir: str | os.PathLike[str] | None = None, *,
+                      timeout: float = 30) -> dict[str, Any]:
+    """Download + sha256-verify the release's Inno Setup installer (no launch).
+
+    The Setup asset is the one whose name contains ``setup`` and ends with
+    ``.exe`` (preferring ``NetOps-Setup.exe``); a missing asset raises
+    :class:`UpdateError`. Verification reuses :func:`download_update`, so the
+    expected sha256 comes from the asset ``digest`` (``sha256:...``) or the
+    release ``SHA256SUMS.txt`` and a mismatch deletes the downloaded file.
+
+    ``dest_dir=None`` creates a fresh unique directory under the user's temp
+    folder (``%TEMP%\\NetOps-Update\\run-...``). Returns
+    ``{path, sha256, size, name}``; the installer is never executed here.
+    """
+    if not isinstance(release, dict):
+        raise UpdateError("release 参数格式错误：期望 check_update() 返回的 release 字典")
+    if "assets" not in release and isinstance(release.get("release"), dict):
+        # Tolerate callers passing the whole check_update() result.
+        release = release["release"]
+    _coerce_timeout(timeout, DEFAULT_DOWNLOAD_TIMEOUT)
+    raw_assets = release.get("assets")
+    assets = raw_assets if isinstance(raw_assets, list) else []
+    _asset, setup_name = _find_setup_asset(assets)
+
+    created_dir: Path | None = None
+    if dest_dir is None:
+        base = Path(tempfile.gettempdir()) / TEMP_UPDATE_DIR_NAME
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            created_dir = Path(tempfile.mkdtemp(prefix="run-", dir=str(base)))
+        except OSError as exc:
+            raise UpdateError(f"无法创建安装器临时目录：{base}（{exc}）") from exc
+        directory = created_dir
+    else:
+        directory = Path(dest_dir)
+
+    try:
+        downloaded = download_update(release, directory, asset_name=setup_name,
+                                     timeout=timeout)
+    except Exception:
+        if created_dir is not None:
+            try:
+                os.rmdir(created_dir)
+            except OSError:
+                pass
+        raise
+    return {
+        "path": downloaded["path"],
+        "sha256": downloaded["sha256"],
+        "size": downloaded["size"],
+        "name": setup_name,
+    }
+
+
+def launch_installer(path: str | os.PathLike[str], *, silent: bool = False) -> int:
+    """Start the verified Setup installer via ``subprocess.Popen``; return its PID.
+
+    The command is an argv list (never ``shell=True``), so paths with spaces or
+    shell metacharacters are passed literally. ``silent=True`` appends Inno
+    Setup's ``/VERYSILENT /SUPPRESSMSGBOXES /NORESTART``; otherwise the normal
+    interactive wizard is shown. OS launch errors become :class:`UpdateError`.
+    """
+    try:
+        installer = os.fspath(path)
+    except TypeError:
+        raise UpdateError(f"安装器路径无效：{path!r}") from None
+    if not isinstance(installer, str) or not installer.strip() or "\x00" in installer:
+        raise UpdateError(f"安装器路径无效：{path!r}")
+    command = [installer]
+    if silent:
+        command.extend(INSTALLER_SILENT_ARGS)
+    try:
+        process = subprocess.Popen(command, shell=False)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise UpdateError(f"启动安装器失败：{installer}（{exc}）") from exc
+    try:
+        return int(getattr(process, "pid", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def install_update(release: dict[str, Any],
+                   dest_dir: str | os.PathLike[str] | None = None, *,
+                   silent: bool = False, timeout: float = 30) -> dict[str, Any]:
+    """Download + verify the release's Setup installer, then launch it.
+
+    Explicit opt-in helper combining :func:`prepare_installer` and
+    :func:`launch_installer`; nothing calls it implicitly. Returns
+    ``{path, sha256, size, name, pid, started, silent}``.
+    """
+    if dest_dir is None:
+        prepared = prepare_installer(release, timeout=timeout)
+    else:
+        prepared = prepare_installer(release, dest_dir, timeout=timeout)
+    pid = launch_installer(prepared["path"], silent=silent)
+    return {
+        "path": prepared["path"],
+        "sha256": prepared["sha256"],
+        "size": prepared["size"],
+        "name": prepared["name"],
+        "pid": pid,
+        "started": True,
+        "silent": bool(silent),
+    }
 
 
 def format_update_text(info: dict[str, Any]) -> str:

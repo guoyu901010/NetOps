@@ -132,6 +132,73 @@ class WebApiTests(_WebCase):
         self.assertNotIn("EVIDENCE_SECRET_DO_NOT_RENDER", page)
         self.assertIn("/api/trend?days=7", page)
         self.assertIn("/api/incidents?limit=50", page)
+        self.assertIn("/api/netstat?top=10", page)
+
+    def test_api_netstat_returns_snapshot_and_forwards_top(self):
+        fake = {
+            "ts": 1700000000.0,
+            "connections": [],
+            "processes": [],
+            "system": {"bytes_in": 10, "bytes_out": 20, "time": 1700000000.0},
+            "stats_available": False,
+            "warnings": ["demo"],
+        }
+        with mock.patch("netops.webui.netstat_snapshot", return_value=fake) as snap:
+            status, headers, raw = self._request("/api/netstat?top=3")
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", headers["content-type"])
+        self.assertEqual(headers.get("cache-control"), "no-store")
+        self.assertEqual(json.loads(raw.decode("utf-8")), fake)
+        snap.assert_called_once_with(top=3)
+
+        with mock.patch("netops.webui.netstat_snapshot", return_value=fake) as snap:
+            status, _, _ = self._request("/api/netstat")
+        self.assertEqual(status, 200)
+        snap.assert_called_once_with(top=10)
+
+        with mock.patch("netops.webui.netstat_snapshot", return_value=fake) as snap:
+            status, _, _ = self._request("/api/netstat?top=abc")
+        self.assertEqual(status, 200)
+        snap.assert_called_once_with(top=10)
+
+    def test_api_netstat_head_and_method_handling_and_error(self):
+        fake = {"ts": 1.0, "connections": [], "processes": [], "system": None,
+                "stats_available": False, "warnings": []}
+        with mock.patch("netops.webui.netstat_snapshot", return_value=fake):
+            get_status, get_headers, get_raw = self._request("/api/netstat?top=5")
+            head_status, head_headers, head_raw = self._request("/api/netstat?top=5", method="HEAD")
+        self.assertEqual(get_status, 200)
+        self.assertEqual(head_status, 200)
+        self.assertEqual(head_raw, b"")
+        self.assertEqual(head_headers["content-length"], str(len(get_raw)))
+        self.assertEqual(head_headers["content-type"], get_headers["content-type"])
+        status, headers, raw = self._request("/api/netstat", method="POST", body=b"{}")
+        self.assertEqual(status, 405)
+        self.assertIn("GET", headers.get("allow", ""))
+        self.assertEqual(json.loads(raw.decode("utf-8")), {"ok": False, "error": "method not allowed"})
+        with mock.patch("netops.webui.netstat_snapshot", side_effect=RuntimeError("SECRET_BOOM")):
+            status, headers, raw = self._request("/api/netstat")
+        self.assertEqual(status, 500)
+        self.assertIn("application/json", headers["content-type"])
+        self.assertEqual(json.loads(raw.decode("utf-8")), {"ok": False, "error": "internal error"})
+        self.assertNotIn(b"SECRET_BOOM", raw)
+
+    def test_api_netstat_real_snapshot_is_read_only_json(self):
+        status, headers, raw = self._request("/api/netstat?top=2")
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", headers["content-type"])
+        data = json.loads(raw.decode("utf-8"))
+        self.assertEqual(set(data), {"ts", "connections", "processes", "system", "stats_available", "warnings"})
+        self.assertIsInstance(data["ts"], float)
+        self.assertIsInstance(data["connections"], list)
+        self.assertIsInstance(data["processes"], list)
+        self.assertLessEqual(len(data["processes"]), 2)
+        self.assertIsInstance(data["stats_available"], bool)
+        self.assertIsInstance(data["warnings"], list)
+        self.assertTrue(data["system"] is None or set(data["system"]) == {"bytes_in", "bytes_out", "time"})
+        for process in data["processes"]:
+            self.assertEqual(set(process), {"pid", "process", "connections", "establish", "listen"}
+                             | ({"bytes_in", "bytes_out"} if data["stats_available"] else set()))
 
     def test_landing_page_empty_logs_dir(self):
         empty = self.tmp / "empty-logs"

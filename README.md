@@ -11,12 +11,13 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 
 - **一键体检**：网卡、网关、DNS、系统代理、HTTPS/TCP 连通性；给出诊断、置信度、判断依据、处理建议。
 - **设备配置分析**：华为 VRP、H3C Comware、思科 IOS/XE、锐捷 RGOS、中兴 ZXROS、Juniper Junos 离线解析；规划基线漂移（含仅基线 / 仅现网的单侧接口差异）；8 类合规检查（仅建议，不下发）。
-- **在线只读采集**：SSH（单会话、`display/show`，默认持久 `known_hosts` + `accept-new` 主机密钥校验）与 SNMP v1/v2c/**v3（USM：noAuthNoPriv / authNoPriv / authPriv；MD5/SHA-1/SHA-2 + AES-128/192/256，DES 暂不支持）**（GET/GETNEXT/GETBULK，自实现 BER；GETBULK tooBig 自适应缩小/回退 GETNEXT；**community 必须显式配置**，无默认 `public`；IPv6 字面量与主机名 AAAA 解析；Q-BRIDGE/BRIDGE-MIB 的 PVID/静态 egress/STP 状态 best-effort；部分列失败只记 warnings 不降级诊断）；多设备批量并发，整批硬超时 + **单设备超时**、取消/进度、GUI 并发 1..16；GUI「设备清单…」编辑器（写 `inventory.json`）与 SSH/SNMP **连通性测试**。
-- **抓包深挖**：实时抓包（需另装 Npcap）或分析 pcap/pcapng；DNS/TCP 耗时、慢流 Top、TLS 握手失败原因与握手元数据（SNI / 版本 / 密码套件；**不做 TLS 解密**）、专家帧锚点；**会话帧列表**（每会话前 100 帧）与 **TCP 流重组**（乱序/重传/缺口/首段负载/HTTP 请求行）；大文件自动走纯 Python raw 快速路径；慢阈值/raw 阈值可经配置、CLI、GUI 或 API 调整。
+- **在线只读采集**：SSH（单会话、`display/show`，默认持久 `known_hosts` + `accept-new` 主机密钥校验）与 SNMP v1/v2c/**v3（USM：noAuthNoPriv / authNoPriv / authPriv；MD5/SHA-1/SHA-2 + AES-128/192/256 + DES-CBC；3DES 非标准不适用）**（GET/GETNEXT/GETBULK，自实现 BER；GETBULK tooBig 自适应缩小/回退 GETNEXT；**community 必须显式配置**，无默认 `public`；IPv6 字面量与主机名 AAAA 解析；Q-BRIDGE/BRIDGE-MIB 的 PVID/静态 egress/STP 状态与 link_type 保守推断 best-effort；部分列失败只记 warnings 不降级诊断）；多设备批量并发，整批硬超时 + **单设备超时**、取消/进度、GUI 并发 1..16；GUI「设备清单…」编辑器（写 `inventory.json`）与 SSH/SNMP **连通性测试**。
+- **抓包深挖**：实时抓包（需另装 Npcap）或分析 pcap/pcapng；DNS/TCP 耗时、慢流 Top、TLS 握手失败原因与握手元数据（SNI / 版本 / 密码套件 / 证书元数据；**可选 `--tls-keylog` 解密 TLS 1.2 AES-GCM**，无 keylog 不解密）、专家帧锚点；**会话帧列表**（每会话前 100 帧）与 **TCP 流重组**（乱序/重传/缺口/首段负载/HTTP 请求行）；大文件自动走纯 Python raw 快速路径；慢阈值/raw 阈值可经配置、CLI、GUI 或 API 调整。
 - **修复闭环**：一键复测、撤销上次执行（`rollback`）、诊断包 ZIP（导出自动脱敏；pcap 附件原样，分享前请核对）、执行时间线。
 - **无人值守巡检**：Windows 任务计划脚本（`scripts/netops_scheduled_check.ps1` + 注册/注销脚本），无 GUI 也能做端点头检、可选 `online-batch` + `trend`，写 `netops/logs/scheduled/`；脚本与 `SCHEDULING.md` 随 zip/安装器分发（程序目录 `scripts` 子目录 + `SCHEDULING.md`），详见 [`packaging/SCHEDULING.md`](packaging/SCHEDULING.md)。
 - **交付体验**：Inno Setup 安装器、首次使用向导、Npcap 检测与官方下载引导、系统托盘、`NetOps.exe --selftest` 自检、`NetOpsCLI.exe` 命令行；安装包内含 MIT `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 scapy GPL-2.0 文本。
-- **更新与只读 Web 控制台**：`netops update`（检查 GitHub Releases、下载 zip 并 SHA-256 校验；不自动安装；设置页「检查更新…」）；`netops web` 本机只读控制台（首页 / 趋势 / 最近记录 JSON；默认只监听 127.0.0.1）。
+- **更新与只读 Web 控制台**：`netops update`（检查 GitHub Releases、下载并 SHA-256 校验；**`--install [--silent]`** 明文确认后下载 Setup 并启动安装器；设置页「检查更新…」提供 是=下载并运行安装程序 / 否=打开 Release 页 / 取消）；`netops web` 本机只读控制台（首页 / 趋势 / 最近记录 JSON / `/api/netstat`；默认只监听 127.0.0.1）。
+- **按进程连接与吞吐**：`netops netstat [--top N] [--watch 秒] [--count N] [--connections] [--json] [--out f]`（Windows IP Helper：IPv4/IPv6 TCP 连接 + 进程名；系统级实时吞吐；`GetPerTcpConnectionEStats` 可用时才有每进程字节，本机不支持时只显示连接数并明确提示）。
 - **隔离与只读**：证据、审计、历史记录（`incidents`、`audit.jsonl`、`reports`、`bundles`）全部在本机 `netops/logs/`。
 
 ## 快速开始
@@ -31,7 +32,7 @@ v0.3.0 资产：`NetOps-v0.3.0-win64.zip`（34,108,422 B / SHA256 `b4297a8d9a1b6
 python -m pip install -r requirements-dev.txt
 python -m netops --help                 # CLI
 python -m netops.gui                    # 图形界面
-python -m unittest discover -s netops/tests -t .   # 1104 tests
+python -m unittest discover -s netops/tests -t .   # 1253 tests
 ```
 
 打包/安装器（需 Inno Setup 6.7.3 + `requirements-build.txt`）：
@@ -60,7 +61,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 
 ## 测试与 CI
 
-- 全量：**1104 项测试**（46 个文件），本地 0 fail；覆盖率 **82.84% line / 77.75% branch**（combined 81.51%；15,058 stmts / 2,584 miss，5,354 branches / 1,191 miss；`fail_under=75`，`.coveragerc` 已启用 `branch=True`）。另：`ruff check .`（E9/F）、`mypy`（config/names/trend 3 文件）、CycloneDX 1.5 **SBOM**（`artifacts/sbom.cdx.json`）。
+- 全量：**1253 项测试**（48 个文件），本地 0 fail；覆盖率 **83.69% line / 78.74% branch**（combined 82.37%；16,898 stmts / 2,756 miss，6,124 branches / 1,302 miss）；`fail_under=75`，`.coveragerc` 已启用 `branch=True`。另：`ruff check .`（E9/F）、`mypy`（config/names/trend 3 文件）、CycloneDX 1.5 **SBOM**（`artifacts/sbom.cdx.json`）。
 - 本地：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（compile → JSON 资产 → ruff → mypy → 测试+覆盖率(branch) → SBOM → CLI --help → doctor）。
 - GitHub Actions（`.github/workflows/ci.yml`，`windows-latest` + Python 3.13，Actions Node24）：
   - `Tests and coverage`：快速测试 + 覆盖率；

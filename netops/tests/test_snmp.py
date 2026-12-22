@@ -459,9 +459,18 @@ def _l2_columns(*, disable_ports=()):
       basePort 1 -> ifIndex 3 (GigabitEthernet0/0/3), pvid 30
       basePort 2 -> ifIndex 1 (GigabitEthernet0/0/1), pvid 10
       basePort 3 -> ifIndex 2 (GigabitEthernet0/0/2), pvid 20
-    VLAN egress bitmaps (MSB = basePort 1): vlan 1 -> port3, vlan 10 and 11 ->
-    ports 1+2, vlan 20 -> ports 2+3, vlan 30 -> port 1.  VLAN 10+11 are
+
+    Static egress bitmaps (MSB = basePort 1): vlan 1 -> port 1, vlan 10 and 11
+    -> ports 1+2, vlan 20 -> ports 2+3, vlan 30 -> port 1.  VLAN 10+11 are
     contiguous so compact allow_pass tokens exercise range compression.
+    Static untagged bitmaps: vlan 10 -> port 2 only, vlan 20 -> port 3 only,
+    vlan 30 -> port 1 only; vlan 1 and 11 are tagged on every member.
+    Hence (pvid, E, U):
+      GE0/0/1 (bp2): pvid 10, E={10,11,20}, U={10}  -> trunk
+      GE0/0/2 (bp3): pvid 20, E={20},      U={20}  -> access
+      GE0/0/3 (bp1): pvid 30, E={1,10,11,30}, U={30} -> trunk
+    All three PVIDs are members of their allow_pass set, so the device rules
+    do not report a trunk/VLAN mismatch for this healthy fixture.
     """
     mapping = {1: 3, 2: 1, 3: 2}
     enable = {1: vint(1), 2: vint(1), 3: vint(1)}
@@ -479,11 +488,16 @@ def _l2_columns(*, disable_ports=()):
             1: vstr("default"), 10: vstr("MGMT"), 11: vstr("MGMT2"),
             20: vstr("USERS"), 30: vstr("VOICE")},
         snmp_l2.OID_DOT1Q_VLAN_STATIC_EGRESS: {
-            1: vbytes(b"\x20"),   # basePort 3 only (valid UTF-8 -> str " ")
+            1: vbytes(b"\x80"),   # basePort 1 only (non-UTF-8 -> bytes)
             10: vbytes(b"\xc0"),  # basePorts 1+2 (non-UTF-8 -> bytes)
             11: vbytes(b"\xc0"),  # basePorts 1+2 (contiguous with vlan 10)
             20: vbytes(b"\x60"),  # basePorts 2+3 (valid UTF-8 -> str "`")
             30: vbytes(b"\x80"),  # basePort 1 only (non-UTF-8 -> bytes)
+        },
+        snmp_l2.OID_DOT1Q_VLAN_STATIC_UNTAGGED: {
+            10: vbytes(b"\x40"),  # basePort 2 only untagged (pvid of bp2)
+            20: vbytes(b"\x20"),  # basePort 3 only untagged (pvid of bp3)
+            30: vbytes(b"\x80"),  # basePort 1 only untagged (pvid of bp1)
         },
     }
 
@@ -2022,6 +2036,36 @@ class SnmpL2SemanticsTests(unittest.TestCase):
                 s = None if state is None else str(state)
                 self.assertEqual(snmp_l2.stp_state_value(e, s), expected)
 
+    def test_infer_link_type_conservative_rules(self):
+        cases = [
+            # (pvid, egress VLANs, untagged VLANs, expected)
+            (10, {10}, {10}, "access"),
+            (10, [10], [10], "access"),
+            (10, {10}, set(), None),        # single VLAN but tagged -> unknown
+            (10, {10}, [], None),
+            (10, {10, 20}, {10}, "trunk"),  # native PVID untagged + tagged
+            (10, {10, 20, 30}, {10}, "trunk"),
+            (10, {10, 20}, set(), "trunk"), # multiple VLANs, all tagged
+            (10, {10, 20}, [], "trunk"),
+            (10, {10, 20}, {10, 20}, None),       # multiple untagged VLANs
+            (10, {10, 20, 30}, {10, 20}, None),   # untagged set not only PVID
+            (10, {10, 20}, {20}, None),           # untagged VLAN != PVID
+            (20, {10, 20}, {10}, None),           # PVID is tagged, other untagged
+            (10, {20}, {20}, None),               # PVID not in egress set
+            (10, set(), set(), None),             # port in no static VLAN
+            (10, {10, 20}, {10, 30}, None),       # untagged member not in egress
+            (None, {10}, {10}, None),             # PVID missing -> unknown
+            (0, {10}, {10}, None),                # invalid PVID
+            (4095, {10}, {10}, None),             # reserved/invalid PVID
+            ("10", ["10", "20"], ["10"], "trunk"),  # str ints tolerated
+        ]
+        for pvid, egress, untagged, expected in cases:
+            with self.subTest(pvid=pvid, egress=egress, untagged=untagged):
+                self.assertEqual(
+                    snmp_l2.infer_link_type(pvid, egress, untagged), expected)
+        # Documented limitation: an access port with an extra tagged VLAN
+        # (e.g. voice VLAN) looks like a trunk in the static Q-BRIDGE tables.
+        self.assertEqual(snmp_l2.infer_link_type(10, {10, 30}, {10}), "trunk")
     def test_row_index_requires_exact_single_numeric_suffix(self):
         base = "1.3.6.1.2.1.17.7.1.4.5.1.1"
         self.assertEqual(snmp_l2.row_index(base + ".12", base), 12)
@@ -2537,14 +2581,13 @@ class CollectSnmpTests(unittest.TestCase):
         if1 = ev["interfaces"]["GigabitEthernet0/0/1"]   # basePort 2
         if2 = ev["interfaces"]["GigabitEthernet0/0/2"]   # basePort 3
         if3 = ev["interfaces"]["GigabitEthernet0/0/3"]   # basePort 1
-        self.assertEqual((if1["pvid"], if1["allow_pass"], if1["stp"]),
-                         (10, ["10-11", "20"], "enabled"))
-        self.assertEqual((if2["pvid"], if2["allow_pass"], if2["stp"]),
-                         (20, ["1", "20"], "enabled"))
-        self.assertEqual((if3["pvid"], if3["allow_pass"], if3["stp"]),
-                         (30, ["10-11", "30"], "enabled"))
-        # Only the L2 fields are added; IF-MIB fields and link_type stay intact.
-        self.assertIsNone(if1["link_type"])
+        self.assertEqual((if1["pvid"], if1["allow_pass"], if1["stp"], if1["link_type"]),
+                         (10, ["10-11", "20"], "enabled", "trunk"))
+        self.assertEqual((if2["pvid"], if2["allow_pass"], if2["stp"], if2["link_type"]),
+                         (20, ["20"], "enabled", "access"))
+        self.assertEqual((if3["pvid"], if3["allow_pass"], if3["stp"], if3["link_type"]),
+                         (30, ["1", "10-11", "30"], "enabled", "trunk"))
+        # L2 fields are added without touching the IF-MIB fields.
         self.assertEqual(if1["shutdown"], False)
         self.assertEqual(if1["description"], "uplink-core")
         self.assertEqual(if1["oper_status"], "up")
@@ -2574,6 +2617,9 @@ class CollectSnmpTests(unittest.TestCase):
         self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/3"]["stp"], "disabled")
         self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/1"]["stp"], "enabled")
         self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/2"]["stp"], "enabled")
+        # STP state does not disturb the independently inferred link types.
+        self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/3"]["link_type"], "trunk")
+        self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/2"]["link_type"], "access")
         d = decide(ev, table_path=TABLE)
         self.assertEqual(d["diagnosis"], "STP 配置风险")
         self.assertEqual(d["confidence"], "medium")
@@ -2601,6 +2647,8 @@ class CollectSnmpTests(unittest.TestCase):
         for entry in ev["interfaces"].values():
             self.assertIsNone(entry["pvid"])           # dot1qPvid walk failed
             self.assertEqual(entry["stp"], "enabled")  # enable column still mapped
+            # Without PVID, link_type stays unknown (never guessed).
+            self.assertIsNone(entry["link_type"])
         self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/1"]["description"],
                          "uplink-core")
         self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/1"]["allow_pass"],
@@ -2652,6 +2700,7 @@ class CollectSnmpTests(unittest.TestCase):
         for entry in ev["interfaces"].values():
             self.assertIsNone(entry["pvid"])
             self.assertIsNone(entry["stp"])
+            self.assertIsNone(entry["link_type"])
             self.assertEqual(entry["allow_pass"], [])
         # VLAN list/names do not need the port map and are still reported.
         self.assertEqual(ev["vlans"], [1, 10, 11, 20, 30])
@@ -2661,6 +2710,86 @@ class CollectSnmpTests(unittest.TestCase):
         self.assertEqual(d["diagnosis"], "正常")
         self.assertEqual(d["confidence"], "high")
         self.assertEqual(analysis.config_problems(ev, d), [])
+
+    def test_collect_qbridge_missing_untagged_warns_and_keeps_link_type_none(self):
+        l2_columns = _l2_columns()
+        del l2_columns[snmp_l2.OID_DOT1Q_VLAN_STATIC_UNTAGGED]
+        columns = _base_columns()
+        columns.update(l2_columns)
+        ev = _collect(_make_agent(columns=columns))
+        self.assertEqual(ev["errors"], [])
+        self.assertEqual(len(ev["warnings"]), 1)
+        warning = ev["warnings"][0]
+        self.assertEqual(warning["section"], "snmp.l2")
+        self.assertEqual(warning["oid"], snmp_l2.OID_DOT1Q_VLAN_STATIC_UNTAGGED)
+        self.assertIn("无有效数据", warning["error"])
+        self.assertIn("link_type", warning["error"])
+        self.assertIn("保持 None", warning["error"])
+        for entry in ev["interfaces"].values():
+            self.assertIsNone(entry["link_type"])
+        # PVID / egress / STP are still mapped from the remaining tables.
+        if1 = ev["interfaces"]["GigabitEthernet0/0/1"]
+        self.assertEqual((if1["pvid"], if1["allow_pass"], if1["stp"]),
+                         (10, ["10-11", "20"], "enabled"))
+        self.assertEqual(ev["vlans"], [1, 10, 11, 20, 30])
+        d = decide(ev, table_path=TABLE)
+        self.assertEqual((d["diagnosis"], d["confidence"]), ("正常", "high"))
+        self.assertEqual(analysis.config_problems(ev, d), [])
+
+    def test_collect_qbridge_missing_pvid_warns_and_keeps_link_type_none(self):
+        l2_columns = _l2_columns()
+        del l2_columns[snmp_l2.OID_DOT1Q_PVID]
+        columns = _base_columns()
+        columns.update(l2_columns)
+        ev = _collect(_make_agent(columns=columns))
+        self.assertEqual(ev["errors"], [])
+        self.assertEqual(len(ev["warnings"]), 1)
+        warning = ev["warnings"][0]
+        self.assertEqual(warning["section"], "snmp.l2")
+        self.assertEqual(warning["oid"], snmp_l2.OID_DOT1Q_PVID)
+        self.assertIn("无有效数据", warning["error"])
+        self.assertIn("link_type", warning["error"])
+        for entry in ev["interfaces"].values():
+            self.assertIsNone(entry["link_type"])
+            self.assertIsNone(entry["pvid"])
+        if1 = ev["interfaces"]["GigabitEthernet0/0/1"]
+        self.assertEqual((if1["allow_pass"], if1["stp"]),
+                         (["10-11", "20"], "enabled"))
+        self.assertEqual(ev["vlans"], [1, 10, 11, 20, 30])
+        d = decide(ev, table_path=TABLE)
+        self.assertEqual((d["diagnosis"], d["confidence"]), ("正常", "high"))
+        self.assertEqual(analysis.config_problems(ev, d), [])
+
+    def test_collect_l2_link_type_never_overwrites_existing_value(self):
+        columns = _base_columns()
+        columns.update(_l2_columns())
+        agent = _make_agent(columns=columns)
+
+        def walk(oid):
+            return snmp_walk_column("192.0.2.10", "public", oid, send_fn=agent)
+
+        interfaces = {
+            "GigabitEthernet0/0/1": {"name": "GigabitEthernet0/0/1",
+                                     "if_index": 1, "pvid": None,
+                                     "allow_pass": [], "stp": None,
+                                     "link_type": "access"},  # data says trunk
+            "GigabitEthernet0/0/2": {"name": "GigabitEthernet0/0/2",
+                                     "if_index": 2, "pvid": None,
+                                     "allow_pass": [], "stp": None,
+                                     "link_type": None},      # data says access
+            "GigabitEthernet0/0/3": {"name": "GigabitEthernet0/0/3",
+                                     "if_index": 3, "pvid": None,
+                                     "allow_pass": [], "stp": None},  # inferred
+        }
+        result = snmp_l2.collect_l2(walk, interfaces)
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual(interfaces["GigabitEthernet0/0/1"]["link_type"], "access")
+        self.assertEqual(interfaces["GigabitEthernet0/0/2"]["link_type"], "access")
+        self.assertEqual(interfaces["GigabitEthernet0/0/3"]["link_type"], "trunk")
+        self.assertEqual(interfaces["GigabitEthernet0/0/2"]["pvid"], 20)
+        self.assertEqual(interfaces["GigabitEthernet0/0/3"]["allow_pass"],
+                         ["1", "10-11", "30"])
+        self.assertEqual(result["vlans"], [1, 10, 11, 20, 30])
 
     # ------------------------------------------------------------------
     # Warning vs error semantics for partial / fatal collection

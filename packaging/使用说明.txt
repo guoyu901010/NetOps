@@ -32,14 +32,14 @@ NetOps 网络诊断助手 —— 使用说明
       设备页新增「在线采集全部设备」按钮：读取 netops\inventory.json，按设备并发（Spinbox 1..16，默认 4 台）只读 SSH 或 SNMP 采集；
       可填「整批硬超时（秒）」（留空或 0 不限）；运行中有进度条与「已处理 x/y」，可点「取消」；单台失败不会中断其它设备；
       被取消 / 超时的设备在结果表显示「已取消」/「硬超时」/「单设备超时」；结果复用批量表格（诊断/可信度/动作码/问题/合规）。
-      「设备清单…」按钮可增删改 inventory.json 中的设备（community 以掩码显示、key 路径可浏览）；「测试连通性」做一次只读 SSH 登录或 SNMP sysDescr GET（不落盘）。
+      「设备清单…」按钮可增删改 inventory.json 中的设备（community 以掩码显示、key 路径可浏览；含 snmp_version/timeout/retries/bulk_size 与 SNMPv3 user/auth/priv 高级字段，v3 字段仅 version=3 时启用）；「测试连通性」做一次只读 SSH 登录或 SNMP sysDescr GET（不落盘）。
       还可填「单设备超时（秒）」；对应命令行 --device-timeout（别名 --per-device-timeout），与整批硬超时相互独立。
       命令行：netops online-batch ... 支持 --workers、--timeout（仅单设备 SSH/SNMP 连接超时）、
       --hard-timeout（整批总墙钟上限）和 --device-timeout（单设备独立预算）；第一次 Ctrl+C 优雅取消（未完成设备记 cancelled，仍输出 JSON）。
       另可临时覆盖 SNMP 设置：--snmp-version / --snmp-port / --snmp-timeout / --snmp-retries / --snmp-bulk-size 及 --snmp-v3-*；
       collect --device 可用 --device-index N 或 --device-name NAME 选设备（也适用于 --snmp）。
       SNMP 为自带 BER 的只读 v1/v2c/v3 客户端：inventory 条目设 "protocol": "snmp" + "snmp_community"（v1/v2c），
-      或 snmp_version:"3" + snmp_v3_user/auth/priv 字段（USM：noAuthNoPriv/authNoPriv/authPriv，MD5/SHA-1/SHA-2 + AES-128/192/256，DES 暂不支持）。
+      或 snmp_version:"3" + snmp_v3_user/auth/priv 字段（USM：noAuthNoPriv/authNoPriv/authPriv，MD5/SHA-1/SHA-2 + AES-128/192/256 + DES-CBC；3DES 非标准不适用）。Q-BRIDGE 可补充接口 PVID/静态 egress/STP 与 link_type 保守推断。
       必须显式填写 snmp_community（不再默认 public）；只读 GET/GETNEXT/GETBULK，不保存团体名/密码；
       支持 IPv6 地址字面量与主机名（AAAA 优先）；部分列读取失败只记 warnings 不降级诊断；
       Q-BRIDGE/BRIDGE-MIB 可补充接口 PVID/静态 egress/STP 状态（best-effort）。
@@ -52,7 +52,8 @@ NetOps 网络诊断助手 —— 使用说明
       慢阈值/raw 阈值可在 config.json 的 pcap 段、CLI --dns-slow-ms/--tcp-slow-ms/--raw-auto-min-bytes 或抓包页输入框调整
       （默认 500ms/1000ms/512KiB；抓包页输入仅本次运行生效，不写回 config）。
       点击异常卡片可定位并打开对应会话；双击会话行可看端点、DNS 记录（含 IPv6 AAAA）、相关异常、帧列表（前 100 帧）与 TCP 流重组摘要。
-      TLS 握手失败会标出原因（alert 名称/编号、TCP RST、ClientHello 后无 ServerHello）；另解析 SNI/版本/密码套件等握手元数据（不做 TLS 解密）。
+      TLS 握手失败会标出原因（alert 名称/编号、TCP RST、ClientHello 后无 ServerHello）；另解析 SNI/版本/密码套件与证书元数据（subject/issuer/有效期/是否过期）。
+      可选 TLS 解密：analyze-pcap --tls-keylog PATH（你提供的 SSLKEYLOGFILE）可解密匹配的 TLS 1.2 AES-GCM 并提取 HTTP 请求；无 keylog 不解密，TLS1.3/ChaCha20/CBC 不支持。
   · 历史记录与修复闭环：每次诊断自动保存；可标记“已处理 / 已忽略”、添加备注、导出 HTML 报告；自动清理过旧记录。
       选中记录后还可：“一键复测”（重新采集并对比前后结论）、“撤销上次执行”（按备份恢复系统代理设置）、
       “导出诊断包(ZIP)”（报告 + 证据 JSON + 抓包附件 + 备份 + 审计片段）、“复制摘要”。
@@ -60,8 +61,9 @@ NetOps 网络诊断助手 —— 使用说明
       SSH 采集默认把主机密钥记录到 netops\known_hosts（首次信任、之后发现变更会拒绝）；可在 config.json 的 device 段配置。
       详情中会显示执行时间线（执行 / 回滚）和复测记录。
   · 设置：可直接编辑动作码表（保存前校验格式，旧文件自动备份 .bak）和探测目标（DNS/TCP/HTTPS 地址）。
-     「软件更新」区显示当前版本，点「检查更新…」查询 GitHub Releases（有更新可打开下载页，不会自动安装）。
-     命令行：netops update [--check] [--download 目录] 检查/下载并 SHA-256 校验；netops web 开本机只读 Web 控制台（默认 127.0.0.1:8765）。
+     「软件更新」区显示当前版本，点「检查更新…」查询 GitHub Releases：有更新时可选 是=下载 Setup 并 SHA-256 校验后运行安装程序 / 否=打开 Release 页 / 取消（绝不静默自动更新）。
+     命令行：netops update [--check] [--download 目录] [--install [--silent]]；netops web 开本机只读 Web 控制台（默认 127.0.0.1:8765）。
+     诊断连接/吞吐：netops netstat [--top N] [--watch 秒] [--count N] [--connections]（只读；系统级吞吐可用，每进程字节仅在系统支持扩展统计时显示，否则明确提示）。
 
 三、关于“实时抓包”与 Npcap（重要：不随包分发）
   · 实时抓包需要另外安装 Npcap 驱动（官方免费下载：https://npcap.com/#download）。

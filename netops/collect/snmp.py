@@ -4,8 +4,8 @@ This module implements the small slice of BER/SNMP needed to poll switches and
 routers without pysnmp.  It only ever sends SNMP GET (0xA0), GETNEXT (0xA1) and
 GETBULK (0xA5) requests and parses RESPONSE (0xA2) / REPORT (0xA8) PDUs;
 nothing is written to the device.  SNMPv3/USM authentication/privacy lives in
-:mod:`netops.collect.snmp_v3` (HMAC-MD5/SHA-1/SHA-2 auth, AES-CFB priv, engine
-discovery, time window, msgID pairing) and is selected with
+:mod:`netops.collect.snmp_v3` (HMAC-MD5/SHA-1/SHA-2 auth, AES-CFB / DES-CBC priv,
+engine discovery, time window, msgID pairing) and is selected with
 ``snmp_version='3'``; v1/v2c stay dependency-free.  IPv4/IPv6 literals and
 hostnames (AAAA preferred, A fallback) are supported by the default UDP
 transport.
@@ -1220,6 +1220,11 @@ def collect_snmp(device_conf: dict, cfg: dict | None = None) -> dict:
     ``snmp_v3_context`` (all also readable from the ``snmp`` / ``device``
     config sections as fallbacks).  See :mod:`netops.collect.snmp_v3` for the
     supported protocols and credential/combination validation messages.
+    Privacy protocols are AES-CFB (aes/aes128/aes192/aes256) and RFC 3414
+    CBC-DES (``des`` / ``des-cbc``, authPriv only; DES secret = first 16
+    octets of the localized privacy key, IV = pre-IV XOR
+    (engineBoots || local counter)); 3DES is not a standard USM protocol and
+    is rejected clearly.  DES and AES both need the cryptography package.
 
     ``cfg`` (config.json-like dict) may carry the same ``snmp_*`` keys in its
     ``snmp`` / ``device`` sections as fallbacks.  IPv4/IPv6 literals (also
@@ -1233,9 +1238,15 @@ def collect_snmp(device_conf: dict, cfg: dict | None = None) -> dict:
     they are recorded as warnings in ``snmp["warnings"]`` (and top-level
     ``warnings``) and never in top-level ``errors``; ``errors`` only receives
     entries when no interface data could be obtained at all.  BRIDGE/Q-BRIDGE
-    data fills ``interfaces[name]["pvid"|"allow_pass"|"stp"]``, ``vlans`` /
-    ``vlan_details`` and ``stp.disabled_ports`` best-effort.  The community
-    and passwords are never written to returned evidence.
+    data fills ``interfaces[name]["pvid"|"allow_pass"|"stp"|"link_type"]``,
+    ``vlans`` / ``vlan_details`` and ``stp.disabled_ports`` best-effort.
+    ``link_type`` is inferred conservatively from ``dot1qPvid`` + static
+    egress + static untagged bitmaps (``access`` = only its PVID VLAN and
+    untagged; ``trunk`` = >=2 VLANs with at least one tagged member and
+    untagged only the PVID); ambiguous or missing data keeps it ``None``
+    (missing static tables/PVID needed for inference add an ``snmp.l2``
+    warning; see :mod:`netops.collect.snmp_l2`).  The community and
+    passwords are never written to returned evidence.
     """
     if not isinstance(device_conf, dict):
         raise SnmpError("device_conf 必须是 dict")

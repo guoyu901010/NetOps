@@ -151,6 +151,42 @@ class PcapEvidenceSchemaTests(unittest.TestCase):
             self.assertEqual(tls_props[field]["type"], "array")
             self.assertEqual(tls_props[field]["items"], {"type": "string"})
             self.assertNotIn(field, props["tls"].get("required", []))
+        # TLS certificate metadata: optional, leaf first, capped at 8
+        cert_schema = tls_props["certificates"]
+        self.assertEqual((cert_schema["type"], cert_schema["maxItems"]), ("array", 8))
+        cert_fields = cert_schema["items"]["properties"]
+        for field in ("subject", "issuer", "not_before", "not_after", "serial",
+                      "sha256", "san", "is_expired"):
+            self.assertIn(field, cert_fields, field)
+        self.assertEqual(set(cert_schema["items"]["required"]),
+                         {"subject", "issuer", "not_before", "not_after", "serial",
+                          "sha256", "is_expired"})
+        self.assertNotIn("san", cert_schema["items"]["required"])
+        self.assertEqual(cert_fields["san"]["type"], "array")
+        self.assertEqual(cert_fields["san"]["items"], {"type": "string"})
+        self.assertEqual(cert_fields["is_expired"]["type"], "boolean")
+        self.assertEqual(tls_props["certificate_count"]["type"], "integer")
+        self.assertEqual(tls_props["certificate_expired"]["type"], ["boolean", "null"])
+        for field in ("certificates", "certificate_count", "certificate_expired"):
+            self.assertNotIn(field, props["tls"].get("required", []))
+        # Opt-in SSLKEYLOGFILE decryption fields: optional, present only with tls_keylog
+        dec_schema = tls_props["decrypted_flows"]
+        self.assertEqual((dec_schema["type"], dec_schema["maxItems"]), ("array", 8))
+        dec_props = dec_schema["items"]["properties"]
+        for field in ("endpoints", "cipher_suite", "client_random", "decrypted_records",
+                      "decrypted_bytes", "http_requests", "plaintext_preview", "decrypted_by"):
+            self.assertIn(field, dec_props, field)
+        self.assertEqual(dec_props["decrypted_by"]["const"], "user-supplied SSLKEYLOGFILE")
+        req_schema = tls_props["http_requests"]
+        self.assertEqual((req_schema["type"], req_schema["maxItems"]), ("array", 20))
+        req_props = req_schema["items"]["properties"]
+        for field in ("endpoints", "method", "path", "host"):
+            self.assertIn(field, req_props, field)
+        self.assertTrue({"method", "path", "host"} <= set(req_schema["items"]["required"]))
+        self.assertEqual(tls_props["keylog_used"]["type"], "boolean")
+        self.assertEqual(tls_props["keylog_note"]["type"], "string")
+        for field in ("decrypted_flows", "http_requests", "keylog_used", "keylog_note"):
+            self.assertNotIn(field, props["tls"].get("required", []))
         # pre-existing required lists stay unchanged (backward compatible)
         self.assertEqual(self.schema["required"], ["schema", "meta", "protocols", "conversations",
                                                     "dns", "tcp", "tls", "icmp", "arp", "experts"])
@@ -177,6 +213,50 @@ class PcapEvidenceSchemaTests(unittest.TestCase):
         self.assertEqual(ev["tls"]["client_versions"], [])
         self.assertEqual(ev["tls"]["server_versions"], [])
         self.assertEqual(ev["tls"]["cipher_suites"], [])
+        self.assertEqual(ev["tls"]["certificates"], [])
+        self.assertEqual(ev["tls"]["certificate_count"], 0)
+        self.assertIsNone(ev["tls"]["certificate_expired"])
+        for key in ("decrypted_flows", "http_requests", "keylog_used", "keylog_note"):
+            self.assertNotIn(key, ev["tls"])
+
+        # Evidence carrying certificate metadata and user-keylog decryption fields
+        # (all optional) also validates against the schema.
+        rich = json.loads(json.dumps(ev))
+        rich["tls"].update({
+            "certificates": [{
+                "subject": "CN=example.com", "issuer": "CN=Example CA",
+                "not_before": "2026-01-01T00:00:00+00:00",
+                "not_after": "2027-01-01T00:00:00+00:00",
+                "serial": "ab12", "sha256": "0" * 64,
+                "san": ["example.com"], "is_expired": False,
+            }],
+            "certificate_count": 1, "certificate_expired": False,
+            "decrypted_flows": [{
+                "endpoints": ["10.0.0.1:50000", "10.0.0.2:443"],
+                "cipher_suite": "0xC02F", "client_random": "00" * 32,
+                "decrypted_records": 2, "decrypted_bytes": 42,
+                "http_requests": [{"method": "GET", "path": "/x", "host": "example.com"}],
+                "plaintext_preview": "GET /x HTTP/1.1",
+                "decrypted_by": "user-supplied SSLKEYLOGFILE",
+            }],
+            "http_requests": [{
+                "endpoints": ["10.0.0.1:50000", "10.0.0.2:443"],
+                "method": "GET", "path": "/x", "host": "example.com",
+            }],
+            "keylog_used": True,
+            "keylog_note": "使用用户提供 SSLKEYLOGFILE 解密",
+        })
+        self.assertEqual(_validate(rich, self.schema), [])
+        rich_expired = json.loads(json.dumps(rich))
+        rich_expired["tls"]["certificates"][0]["is_expired"] = True
+        rich_expired["tls"]["certificate_expired"] = True
+        self.assertEqual(_validate(rich_expired, self.schema), [])
+        broken_cert = json.loads(json.dumps(rich))
+        broken_cert["tls"]["certificates"][0].pop("sha256")
+        self.assertTrue(_validate(broken_cert, self.schema))
+        broken_dec = json.loads(json.dumps(rich))
+        broken_dec["tls"]["decrypted_flows"][0]["decrypted_by"] = "guessed"
+        self.assertTrue(_validate(broken_dec, self.schema))
 
         # Pre-extension evidence (no frames/tcp_streams/TLS metadata) stays valid.
         legacy = {

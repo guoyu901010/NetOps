@@ -5,7 +5,9 @@ returned by ``app._inventory_path()`` (``netops/inventory.json`` by default):
 
 * lists the devices and lets the user add / delete / select entries;
 * edits only the fields the collectors need (name, vendor, host, port,
-  protocol, user, SSH key, SNMP community / port);
+  protocol, user, SSH key, SNMP community / port and the SNMP v1/v2c/v3
+  advanced settings: version, timeout, retries, GETBULK bulk size and the
+  ``snmp_v3_*`` USM fields);
 * validates the form before saving and writes the JSON back with
   ``ensure_ascii=False, indent=2`` while preserving unknown top-level and
   per-device fields;
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import queue
 import threading
 from pathlib import Path
@@ -29,8 +32,12 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from ..collect import probe as probe_module
+from ..collect import snmp_v3 as snmp_v3_module
 from ..collect.online_batch import _collector_hint
-from .widgets import BG, BORDER, CARD, FG, FONT, FONT_B, FONT_H, INFO, MUTED, PANEL, _btn, _entry
+from .widgets import (
+    BG, BORDER, CARD, FG, FONT, FONT_B, FONT_H, INFO, MUTED, PANEL, ScrollFrame,
+    _btn, _entry,
+)
 
 #: Vendors accepted by the editor (order matches the GUI dropdown).
 VENDOR_CHOICES = (
@@ -41,12 +48,27 @@ PROTOCOL_CHOICES = ("ssh", "snmp")
 #: Alias spellings accepted by ``online_batch._collector_hint`` -> canonical.
 _PROTOCOL_ALIASES = {
     "ssh": "ssh", "openssh": "ssh",
-    "snmp": "snmp", "snmpv1": "snmp", "snmpv2c": "snmp", "snmp2c": "snmp",
-    "v2c": "snmp",
+    "snmp": "snmp", "snmpv1": "snmp", "snmpv2c": "snmp", "snmpv3": "snmp",
+    "snmp2c": "snmp", "v2c": "snmp",
 }
+#: SNMP version selector values (same spellings as ``snmp._wire_version``).
+#: An empty string means "not set" (collector default 2c) and is not written.
+SNMP_VERSION_CHOICES = ("2c", "1", "3")
+SNMP_VERSION_OPTIONS = ("",) + SNMP_VERSION_CHOICES
+SNMP_V3_AUTH_CHOICES = ("none", "md5", "sha", "sha1", "sha224", "sha256",
+                        "sha384", "sha512")
+#: Privacy protocol choices match the collector's USM selectors (``des`` is
+#: RFC 3414 CBC-DES; 3DES is not a USM protocol and is rejected by the collector).
+SNMP_V3_PRIV_CHOICES = ("none", "aes", "aes128", "aes192", "aes256", "des")
+SNMP_V3_AUTH_OPTIONS = ("",) + SNMP_V3_AUTH_CHOICES
+SNMP_V3_PRIV_OPTIONS = ("",) + SNMP_V3_PRIV_CHOICES
+SNMP_V3_FIELDS = ("snmp_v3_user", "snmp_v3_auth_protocol", "snmp_v3_auth_password",
+                   "snmp_v3_priv_protocol", "snmp_v3_priv_password", "snmp_v3_context")
+SNMP_ADVANCED_FIELDS = ("snmp_version", "snmp_timeout", "snmp_retries",
+                        "snmp_bulk_size") + SNMP_V3_FIELDS
 #: Fields the dialog shows/edits; everything else on a device is preserved.
 FORM_FIELDS = ("name", "vendor", "host", "port", "protocol", "user", "key",
-               "snmp_community", "snmp_port")
+               "snmp_community", "snmp_port") + SNMP_ADVANCED_FIELDS
 
 OK_COLOR = "#3fb950"
 BAD_COLOR = "#f85149"
@@ -98,8 +120,13 @@ def _protocol_of(dev: dict[str, Any]) -> str:
             return "snmp" if _collector_hint(dev) == "snmp" else "ssh"
         except Exception:  # noqa: BLE001 - malformed entry: fall back to ssh
             return "ssh"
+    return _canonical_protocol(raw)
+
+
+def _canonical_protocol(raw: Any) -> str:
     text = str(raw).strip().lower()
-    return _PROTOCOL_ALIASES.get(text, text)
+    key = text.replace("_", "").replace("-", "").replace(" ", "")
+    return _PROTOCOL_ALIASES.get(key, text)
 
 
 def _parse_port(raw: Any, field: str, label: str) -> int:
@@ -124,6 +151,141 @@ def _parse_port(raw: Any, field: str, label: str) -> int:
         raise InventoryValidationError(
             f"{label}：{field} 超出范围 1-65535（实际 {value}）")
     return value
+
+
+#: ``snmp_version`` spellings accepted by ``snmp._wire_version(allow_v3=True)``.
+_SNMP_VERSION_ALIASES = {
+    "1": "1", "v1": "1",
+    "2c": "2c", "v2c": "2c", "v2": "2c", "2": "2c",
+    "3": "3", "v3": "3", "snmpv3": "3",
+}
+
+
+def _canonical_snmp_version(raw: Any) -> str:
+    """Return '' (unset), '2c', '1', '3' or the raw invalid text."""
+    if raw is None:
+        return ""
+    if isinstance(raw, bool):
+        return str(raw).lower()
+    if isinstance(raw, int):
+        return {0: "1", 1: "1", 2: "2c", 3: "3"}.get(raw, str(raw))
+    text = _text(raw).strip().lower()
+    if not text:
+        return ""
+    return _SNMP_VERSION_ALIASES.get(text, text)
+
+
+def _snmp_version_of(dev: dict[str, Any]) -> str:
+    """Form value for snmp_version; '' = unset, raw text when invalid.
+
+    A legacy ``protocol``/``collector`` spelling of ``snmpv3`` implies version
+    3 (the collector documents that alias as selecting SNMPv3).
+    """
+    raw = dev.get("snmp_version")
+    if raw not in (None, ""):
+        return _canonical_snmp_version(raw)
+    proto = _text(dev.get("protocol") or dev.get("collector")).strip().lower()
+    if proto.replace("_", "").replace("-", "").replace(" ", "") == "snmpv3":
+        return "3"
+    return ""
+
+
+def _parse_positive_float(raw: Any, field: str, label: str) -> float:
+    if isinstance(raw, bool):
+        raise InventoryValidationError(
+            f"{label}：{field} 必须是大于 0 的有限数字（实际 {raw!r}）")
+    if isinstance(raw, (int, float)):
+        value = float(raw)
+    else:
+        text = _text(raw).strip()
+        try:
+            value = float(text)
+        except (TypeError, ValueError):
+            raise InventoryValidationError(
+                f"{label}：{field} 必须是大于 0 的有限数字（实际 {text!r}）") from None
+    if not math.isfinite(value) or value <= 0:
+        raise InventoryValidationError(
+            f"{label}：{field} 必须是大于 0 的有限数字（实际 {raw!r}）")
+    return value
+
+
+def _parse_nonneg_int(raw: Any, field: str, label: str) -> int:
+    if isinstance(raw, bool):
+        raise InventoryValidationError(
+            f"{label}：{field} 必须是非负整数（实际 {raw!r}）")
+    if isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, float):
+        if not raw.is_integer():
+            raise InventoryValidationError(
+                f"{label}：{field} 必须是非负整数（实际 {raw!r}）")
+        value = int(raw)
+    else:
+        text = _text(raw).strip()
+        try:
+            value = int(text)
+        except (TypeError, ValueError):
+            raise InventoryValidationError(
+                f"{label}：{field} 必须是非负整数（实际 {text!r}）") from None
+    if value < 0:
+        raise InventoryValidationError(
+            f"{label}：{field} 不能为负数（实际 {value}）")
+    return value
+
+
+def _v3_protocol_display(raw: Any, field: str) -> str:
+    """Value shown in the auth/priv protocol dropdown (canonical when valid)."""
+    text = _text(raw).strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    choices = (SNMP_V3_AUTH_CHOICES if field == "snmp_v3_auth_protocol"
+               else SNMP_V3_PRIV_CHOICES)
+    if lowered in choices:
+        return lowered  # keep the exact documented choice (sha vs sha1, aes vs aes128)
+    try:
+        if field == "snmp_v3_auth_protocol":
+            name = snmp_v3_module.normalize_auth_protocol(text)
+        else:
+            name = snmp_v3_module.normalize_priv_protocol(text)
+    except Exception:  # noqa: BLE001 - keep invalid legacy text for save validation
+        if field == "snmp_v3_priv_protocol" and lowered in ("des-cbc", "cbc-des"):
+            return "des"  # documented selector; keep it for older collectors too
+        return lowered
+    return name or "none"
+
+
+def _normalize_v3_protocol(raw: Any, field: str, label: str) -> str:
+    """Canonicalise an auth/priv protocol using the collector's USM rules."""
+    text = _text(raw).strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    if field == "snmp_v3_auth_protocol":
+        if lowered in SNMP_V3_AUTH_CHOICES:
+            return lowered
+        try:
+            name = snmp_v3_module.normalize_auth_protocol(text)
+        except Exception as exc:  # noqa: BLE001 - SnmpError -> form validation error
+            raise InventoryValidationError(f"{label}：{field} 无效：{exc}") from None
+        name = name or "none"
+        choices = SNMP_V3_AUTH_CHOICES
+    else:
+        if lowered in SNMP_V3_PRIV_CHOICES:
+            return lowered
+        try:
+            name = snmp_v3_module.normalize_priv_protocol(text)
+        except Exception as exc:  # noqa: BLE001
+            if lowered in ("des", "des-cbc", "cbc-des"):
+                name = "des"  # documented selector; keep it for older collectors too
+            else:
+                raise InventoryValidationError(f"{label}：{field} 无效：{exc}") from None
+        name = name or "none"
+        choices = SNMP_V3_PRIV_CHOICES
+    if name not in choices:
+        raise InventoryValidationError(
+            f"{label}：{field} 必须是 {' / '.join(choices)}（实际 {text!r}）")
+    return name
 
 
 def normalize_device_entry(dev: dict[str, Any], index: int | None = None) -> dict[str, Any]:
@@ -153,11 +315,13 @@ def normalize_device_entry(dev: dict[str, Any], index: int | None = None) -> dic
     if raw_protocol is None or (isinstance(raw_protocol, str) and not raw_protocol.strip()):
         protocol = _protocol_of(out)
     else:
-        protocol = _PROTOCOL_ALIASES.get(str(raw_protocol).strip().lower(),
-                                           str(raw_protocol).strip().lower())
+        protocol = _canonical_protocol(raw_protocol)
     if protocol not in PROTOCOL_CHOICES:
         raise InventoryValidationError(
             f"{label}：protocol 必须是 ssh 或 snmp（实际 {protocol!r}）")
+    # Resolve the version before rewriting ``protocol`` so a legacy
+    # protocol/collector spelling of 'snmpv3' still implies version 3.
+    version = _snmp_version_of(out)
     out["protocol"] = protocol
     if "collector" in out:
         # Keep the legacy selector alias consistent with the edited protocol.
@@ -194,6 +358,54 @@ def normalize_device_entry(dev: dict[str, Any], index: int | None = None) -> dic
             out.pop("snmp_port", None)
     else:
         out["snmp_port"] = _parse_port(raw_snmp_port, "snmp_port", label)
+    # ---- SNMP advanced fields (v0.4.0) ---------------------------------
+    # Only fields the user actually filled are written: an empty version /
+    # timeout / retries / bulk size means "collector default" and stays out
+    # of the JSON (so old entries are not polluted with default values).
+    if version:
+        if version not in SNMP_VERSION_CHOICES:
+            raw_version = out.get("snmp_version")
+            raise InventoryValidationError(
+                f"{label}：snmp_version 必须是 2c / 1 / 3（留空表示默认 2c；"
+                f"实际 {raw_version!r}）")
+        out["snmp_version"] = version
+    else:
+        out.pop("snmp_version", None)
+    for field in ("snmp_timeout", "snmp_retries", "snmp_bulk_size"):
+        raw_value = out.get(field)
+        if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
+            out.pop(field, None)
+        elif field == "snmp_timeout":
+            out[field] = _parse_positive_float(raw_value, field, label)
+        else:
+            out[field] = _parse_nonneg_int(raw_value, field, label)
+    # v3 / USM fields are only persisted for snmp_version=3 devices.  For a
+    # device switched to protocol=ssh the SNMP fields are hidden in the form
+    # but preserved as they were (switching back to snmp restores them).
+    if protocol == "snmp" and version != "3":
+        for field in SNMP_V3_FIELDS:
+            out.pop(field, None)
+    else:
+        for field in ("snmp_v3_user", "snmp_v3_context"):
+            value = _text(out.get(field)).strip()
+            if value:
+                out[field] = value
+            else:
+                out.pop(field, None)
+        for field in ("snmp_v3_auth_password", "snmp_v3_priv_password"):
+            # Passwords are kept verbatim (no strip); only truly empty values
+            # are dropped so a filled field is never lost silently.
+            value = _text(out.get(field))
+            if value != "":
+                out[field] = value
+            else:
+                out.pop(field, None)
+        for field in ("snmp_v3_auth_protocol", "snmp_v3_priv_protocol"):
+            raw_value = out.get(field)
+            if raw_value is None or not _text(raw_value).strip():
+                out.pop(field, None)
+            else:
+                out[field] = _normalize_v3_protocol(raw_value, field, label)
     return out
 
 
@@ -283,8 +495,8 @@ class InventoryDialog(tk.Toplevel):
 
         self.title("设备清单 · NetOps")
         self.configure(bg=BG)
-        self.minsize(940, 600)
-        self._place_window(1080, 700)
+        self.minsize(1000, 620)
+        self._place_window(1100, 720)
         try:
             self.transient(app.root)
         except Exception:
@@ -292,6 +504,8 @@ class InventoryDialog(tk.Toplevel):
 
         self._init_vars()
         self._build_ui()
+        self.var_protocol.trace_add("write", self._on_protocol_change)
+        self.var_snmp_version.trace_add("write", self._on_snmp_version_change)
         self._load()
 
         try:
@@ -325,20 +539,40 @@ class InventoryDialog(tk.Toplevel):
         self.var_key = tk.StringVar(self, "")
         self.var_snmp_community = tk.StringVar(self, "")
         self.var_snmp_port = tk.StringVar(self, "")
+        self.var_snmp_version = tk.StringVar(self, "")
+        self.var_snmp_timeout = tk.StringVar(self, "")
+        self.var_snmp_retries = tk.StringVar(self, "")
+        self.var_snmp_bulk_size = tk.StringVar(self, "")
+        self.var_snmp_v3_user = tk.StringVar(self, "")
+        self.var_snmp_v3_auth_protocol = tk.StringVar(self, "")
+        self.var_snmp_v3_auth_password = tk.StringVar(self, "")
+        self.var_snmp_v3_priv_protocol = tk.StringVar(self, "")
+        self.var_snmp_v3_priv_password = tk.StringVar(self, "")
+        self.var_snmp_v3_context = tk.StringVar(self, "")
         self.vars = {
             "name": self.var_name, "vendor": self.var_vendor, "host": self.var_host,
             "port": self.var_port, "protocol": self.var_protocol, "user": self.var_user,
             "key": self.var_key, "snmp_community": self.var_snmp_community,
-            "snmp_port": self.var_snmp_port,
+            "snmp_port": self.var_snmp_port, "snmp_version": self.var_snmp_version,
+            "snmp_timeout": self.var_snmp_timeout,
+            "snmp_retries": self.var_snmp_retries,
+            "snmp_bulk_size": self.var_snmp_bulk_size,
+            "snmp_v3_user": self.var_snmp_v3_user,
+            "snmp_v3_auth_protocol": self.var_snmp_v3_auth_protocol,
+            "snmp_v3_auth_password": self.var_snmp_v3_auth_password,
+            "snmp_v3_priv_protocol": self.var_snmp_v3_priv_protocol,
+            "snmp_v3_priv_password": self.var_snmp_v3_priv_password,
+            "snmp_v3_context": self.var_snmp_v3_context,
         }
 
     def _build_ui(self) -> None:
         head = tk.Frame(self, bg=BG)
         head.pack(side="top", fill="x", padx=22, pady=(16, 4))
         tk.Label(head, text="设备清单", font=FONT_H, bg=BG, fg=FG, anchor="w").pack(anchor="w")
-        tk.Label(head, text=("维护 inventory.json：SSH 设备填写 host / user / port / key；"
-                             "SNMP 设备填写只读 snmp_community / snmp_port。"),
-                 font=FONT, bg=BG, fg=MUTED, anchor="w", justify="left").pack(anchor="w", pady=(2, 0))
+        tk.Label(head, text=("维护 inventory.json：SSH 设备填写 host / user / port / key；SNMP 设备填写只读 "
+                             "snmp_community / snmp_port，并按需填写 SNMP 版本、超时/重试/GETBULK 与 SNMPv3/USM 字段。"),
+                 font=FONT, bg=BG, fg=MUTED, anchor="w", justify="left",
+                 wraplength=1000).pack(anchor="w", pady=(2, 0))
         self.path_label = tk.Label(head, text=f"清单文件：{self.path}",
                                    font=("Microsoft YaHei UI", 9), bg=BG, fg=MUTED,
                                    anchor="w", justify="left", wraplength=1000)
@@ -384,11 +618,27 @@ class InventoryDialog(tk.Toplevel):
         self.btn_delete = _btn(list_btns, "删除选中", self.delete_selected, kind="ghost")
         self.btn_delete.pack(side="left", padx=(6, 0))
 
-        # ---- right: form + probe result ----
+        # ---- right: scrollable form + fixed probe controls/result ----
         right = tk.Frame(body, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         right.pack(side="left", fill="both", expand=True)
-        form = tk.Frame(right, bg=CARD)
-        form.pack(fill="x", padx=16, pady=(12, 4))
+
+        status_block = tk.Frame(right, bg=CARD)
+        status_block.pack(side="bottom", fill="x")
+        probe_row = tk.Frame(status_block, bg=CARD)
+        probe_row.pack(fill="x", padx=16, pady=(6, 0))
+        self.btn_test = _btn(probe_row, "测试连通性", self.test_connectivity, kind="info")
+        self.btn_test.pack(side="left")
+        tk.Label(probe_row, text="后台探测当前表单设备，不写日志/不落盘", font=FONT,
+                 bg=CARD, fg=MUTED).pack(side="left", padx=(10, 0))
+        self.lbl_result = tk.Label(status_block, text=PROBE_IDLE_TEXT, font=FONT, bg=CARD, fg=MUTED,
+                                   anchor="w", justify="left", wraplength=560)
+        self.lbl_result.pack(fill="x", padx=16, pady=(6, 10))
+
+        scroll = ScrollFrame(right, bg=CARD)
+        scroll.pack(side="top", fill="both", expand=True, padx=0, pady=(8, 0))
+        self.form_scroll = scroll
+        form = tk.Frame(scroll.inner, bg=CARD)
+        form.pack(fill="x", padx=16, pady=(4, 8))
         form.grid_columnconfigure(1, weight=1)
         self.form = form
 
@@ -397,13 +647,13 @@ class InventoryDialog(tk.Toplevel):
                 row=row, column=0, sticky="w", padx=(0, 10), pady=4)
             widget.grid(row=row, column=1, sticky=sticky, pady=4)
 
-        self.entry_name = _entry(form, self.var_name, width=42)
+        self.entry_name = _entry(form, self.var_name, width=40)
         add_row(0, "名称 name：", self.entry_name)
         self.cmb_vendor = ttk.Combobox(form, textvariable=self.var_vendor,
                                        values=list(VENDOR_CHOICES), state="readonly",
                                        font=FONT, width=28)
         add_row(1, "厂家 vendor：", self.cmb_vendor, sticky="w")
-        self.entry_host = _entry(form, self.var_host, width=42)
+        self.entry_host = _entry(form, self.var_host, width=40)
         add_row(2, "主机 host：", self.entry_host)
         self.cmb_protocol = ttk.Combobox(form, textvariable=self.var_protocol,
                                          values=list(PROTOCOL_CHOICES), state="readonly",
@@ -415,33 +665,149 @@ class InventoryDialog(tk.Toplevel):
         tk.Label(port_wrap, text="（SSH 端口，默认 22）", font=FONT, bg=CARD,
                  fg=MUTED).pack(side="left", padx=(8, 0))
         add_row(4, "端口 port：", port_wrap, sticky="w")
-        self.entry_user = _entry(form, self.var_user, width=42)
+        self.entry_user = _entry(form, self.var_user, width=40)
         add_row(5, "用户 user：", self.entry_user)
         key_wrap = tk.Frame(form, bg=CARD)
-        self.entry_key = _entry(key_wrap, self.var_key, width=36)
+        self.entry_key = _entry(key_wrap, self.var_key, width=34)
         self.entry_key.pack(side="left", fill="x", expand=True)
         self.btn_browse_key = _btn(key_wrap, "浏览…", self.browse_key, kind="ghost")
         self.btn_browse_key.pack(side="left", padx=(6, 0))
         add_row(6, "SSH 私钥 key：", key_wrap)
-        self.entry_snmp_community = _entry(form, self.var_snmp_community, width=42)
-        self.entry_snmp_community.configure(show="*")
-        add_row(7, "SNMP community：", self.entry_snmp_community)
-        self.entry_snmp_port = _entry(form, self.var_snmp_port, width=8)
-        add_row(8, "SNMP 端口 snmp_port：", self.entry_snmp_port, sticky="w")
-        tk.Label(form, text=("提示：SNMP community 以掩码显示；请填写只读专用团体名（不要复用 public）。"
-                             "SNMPv3 暂不支持，探测会如实报错。"),
-                 font=("Microsoft YaHei UI", 9), bg=CARD, fg=MUTED, anchor="w",
-                 justify="left", wraplength=580).grid(row=9, column=0, columnspan=2, sticky="w", pady=(4, 2))
 
-        probe_row = tk.Frame(right, bg=CARD)
-        probe_row.pack(fill="x", padx=16, pady=(6, 0))
-        self.btn_test = _btn(probe_row, "测试连通性", self.test_connectivity, kind="info")
-        self.btn_test.pack(side="left")
-        tk.Label(probe_row, text="后台探测当前表单设备，不写日志/不落盘", font=FONT,
-                 bg=CARD, fg=MUTED).pack(side="left", padx=(10, 0))
-        self.lbl_result = tk.Label(right, text=PROBE_IDLE_TEXT, font=FONT, bg=CARD, fg=MUTED,
-                                   anchor="w", justify="left", wraplength=580)
-        self.lbl_result.pack(fill="x", padx=16, pady=(6, 10))
+        # ---- SNMP section (only shown/enabled when protocol=snmp) ----
+        self.snmp_section = tk.Frame(form, bg=CARD)
+        self.snmp_section.grid(row=7, column=0, columnspan=2, sticky="we", pady=(8, 0))
+        tk.Label(self.snmp_section, text="SNMP 设置（protocol=snmp 时生效）", font=FONT_B,
+                 bg=CARD, fg=FG, anchor="w").pack(fill="x", pady=(0, 2))
+        snmp_grid = tk.Frame(self.snmp_section, bg=CARD)
+        snmp_grid.pack(fill="x")
+        snmp_grid.grid_columnconfigure(1, weight=1)
+        self.snmp_grid = snmp_grid
+
+        def add_snmp_row(row: int, label: str, widget: tk.Widget, sticky: str = "w",
+                         parent: tk.Frame | None = None) -> None:
+            target = parent if parent is not None else snmp_grid
+            tk.Label(target, text=label, font=FONT, bg=CARD, fg=FG, anchor="w").grid(
+                row=row, column=0, sticky="w", padx=(0, 10), pady=3)
+            widget.grid(row=row, column=1, sticky=sticky, pady=3)
+
+        self.entry_snmp_community = _entry(snmp_grid, self.var_snmp_community, width=40)
+        self.entry_snmp_community.configure(show="*")
+        add_snmp_row(0, "SNMP community：", self.entry_snmp_community, sticky="we")
+        self.entry_snmp_port = _entry(snmp_grid, self.var_snmp_port, width=8)
+        add_snmp_row(1, "SNMP 端口 snmp_port：", self.entry_snmp_port)
+
+        ver_wrap = tk.Frame(snmp_grid, bg=CARD)
+        self.cmb_snmp_version = ttk.Combobox(ver_wrap, textvariable=self.var_snmp_version,
+                                             values=list(SNMP_VERSION_OPTIONS),
+                                             state="readonly", font=FONT, width=8)
+        self.cmb_snmp_version.pack(side="left")
+        tk.Label(ver_wrap, text="（留空 = 默认 2c）", font=FONT, bg=CARD,
+                 fg=MUTED).pack(side="left", padx=(8, 0))
+        add_snmp_row(2, "SNMP 版本 snmp_version：", ver_wrap)
+
+        to_wrap = tk.Frame(snmp_grid, bg=CARD)
+        self.entry_snmp_timeout = _entry(to_wrap, self.var_snmp_timeout, width=8)
+        self.entry_snmp_timeout.pack(side="left")
+        tk.Label(to_wrap, text="秒（正数，留空 = 默认 2.0）", font=FONT, bg=CARD,
+                 fg=MUTED).pack(side="left", padx=(8, 0))
+        add_snmp_row(3, "超时 snmp_timeout：", to_wrap)
+
+        retries_wrap = tk.Frame(snmp_grid, bg=CARD)
+        self.entry_snmp_retries = _entry(retries_wrap, self.var_snmp_retries, width=8)
+        self.entry_snmp_retries.pack(side="left")
+        tk.Label(retries_wrap, text="（非负整数，留空 = 默认 1）", font=FONT, bg=CARD,
+                 fg=MUTED).pack(side="left", padx=(8, 0))
+        add_snmp_row(4, "重试 snmp_retries：", retries_wrap)
+
+        bulk_wrap = tk.Frame(snmp_grid, bg=CARD)
+        self.entry_snmp_bulk_size = _entry(bulk_wrap, self.var_snmp_bulk_size, width=8)
+        self.entry_snmp_bulk_size.pack(side="left")
+        tk.Label(bulk_wrap, text="（非负整数，留空 = 默认 16；0 = 仅 GETNEXT）", font=FONT,
+                 bg=CARD, fg=MUTED).pack(side="left", padx=(8, 0))
+        add_snmp_row(5, "GETBULK snmp_bulk_size：", bulk_wrap)
+
+        # ---- SNMPv3 / USM subsection (enabled only when snmp_version=3) ----
+        self.snmp_v3_frame = tk.Frame(self.snmp_section, bg=CARD)
+        self.snmp_v3_frame.pack(fill="x", pady=(6, 0))
+        tk.Label(self.snmp_v3_frame, text="SNMPv3 / USM（snmp_version=3 时生效）", font=FONT_B,
+                 bg=CARD, fg=FG, anchor="w").pack(fill="x", pady=(0, 2))
+        v3_grid = tk.Frame(self.snmp_v3_frame, bg=CARD)
+        v3_grid.pack(fill="x")
+        v3_grid.grid_columnconfigure(1, weight=1)
+        self.snmp_v3_grid = v3_grid
+
+        v3_row = 0
+        self.entry_snmp_v3_user = _entry(v3_grid, self.var_snmp_v3_user, width=30)
+        add_snmp_row(v3_row, "SNMPv3 用户 snmp_v3_user：", self.entry_snmp_v3_user, parent=v3_grid)
+        v3_row += 1
+        self.entry_snmp_v3_context = _entry(v3_grid, self.var_snmp_v3_context, width=30)
+        add_snmp_row(v3_row, "上下文 snmp_v3_context：", self.entry_snmp_v3_context, parent=v3_grid)
+        v3_row += 1
+        self.cmb_snmp_v3_auth_protocol = ttk.Combobox(
+            v3_grid, textvariable=self.var_snmp_v3_auth_protocol,
+            values=list(SNMP_V3_AUTH_OPTIONS), state="readonly", font=FONT, width=12)
+        add_snmp_row(v3_row, "认证协议 snmp_v3_auth_protocol：",
+                     self.cmb_snmp_v3_auth_protocol, parent=v3_grid)
+        v3_row += 1
+        self.entry_snmp_v3_auth_password = _entry(v3_grid, self.var_snmp_v3_auth_password, width=30)
+        self.entry_snmp_v3_auth_password.configure(show="*")
+        add_snmp_row(v3_row, "认证密码 snmp_v3_auth_password：",
+                     self.entry_snmp_v3_auth_password, sticky="we", parent=v3_grid)
+        v3_row += 1
+        self.cmb_snmp_v3_priv_protocol = ttk.Combobox(
+            v3_grid, textvariable=self.var_snmp_v3_priv_protocol,
+            values=list(SNMP_V3_PRIV_OPTIONS), state="readonly", font=FONT, width=12)
+        add_snmp_row(v3_row, "隐私协议 snmp_v3_priv_protocol：",
+                     self.cmb_snmp_v3_priv_protocol, parent=v3_grid)
+        v3_row += 1
+        self.entry_snmp_v3_priv_password = _entry(v3_grid, self.var_snmp_v3_priv_password, width=30)
+        self.entry_snmp_v3_priv_password.configure(show="*")
+        add_snmp_row(v3_row, "隐私密码 snmp_v3_priv_password：",
+                     self.entry_snmp_v3_priv_password, sticky="we", parent=v3_grid)
+
+        tk.Label(self.snmp_v3_frame, text=(
+            "认证协议非 none 需填 snmp_v3_auth_password；隐私协议非 none 需同时启用认证并填 "
+            "snmp_v3_priv_password。缺失可先保存（不阻塞），测试连通性/在线采集会按采集端 "
+            "SnmpV3Config 规则报错。协议名与采集端一致（sha=sha1、aes=aes128、des=CBC-DES）。"),
+            font=("Microsoft YaHei UI", 9), bg=CARD, fg=MUTED, anchor="w",
+            justify="left", wraplength=560).pack(fill="x", pady=(4, 0))
+
+        tk.Label(self.snmp_section, text=(
+            "提示：community 与 v3 密码以掩码显示；留空 = 不写入（采集端默认：version 2c、"
+            "timeout 2.0、retries 1、bulk_size 16、v3 协议 none）。v1/v2c 需要 community，"
+            "v3 不需要 community。"),
+            font=("Microsoft YaHei UI", 9), bg=CARD, fg=MUTED, anchor="w",
+            justify="left", wraplength=560).pack(fill="x", pady=(6, 2))
+
+        self._sync_snmp_ui()
+
+    # ---------------- SNMP section state ----------------
+    def _on_protocol_change(self, *_args) -> None:
+        self._sync_snmp_ui()
+
+    def _on_snmp_version_change(self, *_args) -> None:
+        self._sync_snmp_ui()
+
+    def _sync_snmp_ui(self) -> None:
+        """Show the SNMP section for protocol=snmp; enable v3 fields for version=3."""
+        try:
+            is_snmp = self.var_protocol.get().strip().lower() == "snmp"
+            if is_snmp:
+                self.snmp_section.grid()
+            else:
+                self.snmp_section.grid_remove()
+            v3_active = is_snmp and _canonical_snmp_version(self.var_snmp_version.get()) == "3"
+            entry_state = "normal" if v3_active else "disabled"
+            for widget in (self.entry_snmp_v3_user, self.entry_snmp_v3_context,
+                           self.entry_snmp_v3_auth_password,
+                           self.entry_snmp_v3_priv_password):
+                widget.configure(state=entry_state)
+            combo_state = "readonly" if v3_active else "disabled"
+            self.cmb_snmp_v3_auth_protocol.configure(state=combo_state)
+            self.cmb_snmp_v3_priv_protocol.configure(state=combo_state)
+        except tk.TclError:
+            pass
 
     # ---------------- load / list / form ----------------
     def _load(self) -> None:
@@ -502,12 +868,26 @@ class InventoryDialog(tk.Toplevel):
         self.var_snmp_community.set(_text(dev.get("snmp_community")))
         snmp_port = dev.get("snmp_port")
         self.var_snmp_port.set("" if snmp_port in (None, "") else _text(snmp_port))
+        self.var_snmp_version.set(_snmp_version_of(dev))
+        for field in ("snmp_timeout", "snmp_retries", "snmp_bulk_size"):
+            value = dev.get(field)
+            self.vars[field].set("" if value in (None, "") else _text(value))
+        self.var_snmp_v3_user.set(_text(dev.get("snmp_v3_user")))
+        self.var_snmp_v3_auth_protocol.set(
+            _v3_protocol_display(dev.get("snmp_v3_auth_protocol"), "snmp_v3_auth_protocol"))
+        self.var_snmp_v3_auth_password.set(_text(dev.get("snmp_v3_auth_password")))
+        self.var_snmp_v3_priv_protocol.set(
+            _v3_protocol_display(dev.get("snmp_v3_priv_protocol"), "snmp_v3_priv_protocol"))
+        self.var_snmp_v3_priv_password.set(_text(dev.get("snmp_v3_priv_password")))
+        self.var_snmp_v3_context.set(_text(dev.get("snmp_v3_context")))
+        self._sync_snmp_ui()
 
     def _clear_form(self) -> None:
         self._cancel_probe_ui()
         self._current_index = None
         for var in self.vars.values():
             var.set("")
+        self._sync_snmp_ui()
         self._reset_probe_label()
 
     def _cancel_probe_ui(self) -> None:
@@ -577,11 +957,8 @@ class InventoryDialog(tk.Toplevel):
         base = (self.devices[idx] if idx is not None and 0 <= idx < len(self.devices)
                 else {})
         raw = copy.deepcopy(base)
-        for field in ("name", "vendor", "host", "protocol", "user", "key",
-                      "snmp_community"):
+        for field in FORM_FIELDS:
             raw[field] = self.vars[field].get()
-        raw["port"] = self.vars["port"].get().strip()
-        raw["snmp_port"] = self.vars["snmp_port"].get().strip()
         return normalize_device_entry(raw, idx)
 
     def _commit_form(self) -> bool:
@@ -703,6 +1080,10 @@ class InventoryDialog(tk.Toplevel):
             return False
         self._dirty = False
         self._refresh_list()
+        # Re-load the form from the normalised entry (canonical versions/ports,
+        # dropped v3 fields when version != 3, etc.) so UI and JSON agree.
+        if self._current_index is not None and 0 <= self._current_index < len(self.devices):
+            self._load_form(self._current_index)
         self._set_status(f"已保存 {len(self.devices)} 台设备：{self.path}", OK_COLOR)
         try:
             if hasattr(self.app, "status_lbl"):
@@ -900,6 +1281,12 @@ __all__ = [
     "InventoryValidationError",
     "VENDOR_CHOICES",
     "PROTOCOL_CHOICES",
+    "SNMP_VERSION_CHOICES",
+    "SNMP_VERSION_OPTIONS",
+    "SNMP_V3_AUTH_CHOICES",
+    "SNMP_V3_PRIV_CHOICES",
+    "SNMP_V3_FIELDS",
+    "SNMP_ADVANCED_FIELDS",
     "FORM_FIELDS",
     "load_inventory_document",
     "normalize_device_entry",

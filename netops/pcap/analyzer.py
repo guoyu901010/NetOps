@@ -12,7 +12,8 @@ Two engines produce the same evidence shape:
   anchor (frame + timestamp).
 
 ``analyze_pcap(path, target=None, max_packets=None, engine='auto',
-dns_slow_ms=None, tcp_slow_ms=None, raw_auto_min_bytes=None)``:
+dns_slow_ms=None, tcp_slow_ms=None, raw_auto_min_bytes=None,
+tls_keylog=None)``:
 
 * ``engine='auto'`` (default) -- use the raw fast path for large captures
   (``size >= raw_auto_min_bytes``, default ``RAW_AUTO_MIN_BYTES`` = 512 KiB;
@@ -25,6 +26,12 @@ dns_slow_ms=None, tcp_slow_ms=None, raw_auto_min_bytes=None)``:
   when scapy cannot be imported).
 * ``engine='raw'`` (``'fallback'`` is accepted as an alias) -- force the raw
   path.
+* ``tls_keylog=path`` (default ``None``) -- optional user-supplied
+  SSLKEYLOGFILE.  Only when given are matching TLS 1.2 AES-GCM flows
+  decrypted (with those user keys) into ``tls.decrypted_flows`` /
+  ``tls.http_requests``; without it nothing is decrypted and no keylog fields
+  appear.  A missing/unreadable keylog or unmatched entries leave traffic
+  encrypted and never affect the rest of the evidence.
 
 ``dns_slow_ms`` / ``tcp_slow_ms`` override the slow-DNS / slow-TCP-connect
 thresholds for this analysis (default ``DNS_SLOW_MS`` = 500 ms and
@@ -74,9 +81,15 @@ reassembles up to 20 TCP flows by sequence number (out-of-order,
 retransmission/overlap and gap accounting, printable ``first_payload``
 preview, optional ``http_request`` line); and ``tls`` gains cleartext
 ``client_versions`` / ``server_versions`` / ``cipher_suites`` handshake
-metadata.  TLS payloads are never decrypted: only ClientHello / ServerHello
-fields sent in the clear (and alert headers) are read.  Shared implementation
-lives in :mod:`netops.pcap.streams` so the scapy and raw engines agree.
+metadata, plus ``certificates`` / ``certificate_count`` /
+``certificate_expired`` parsed from Certificate handshake messages (TLS 1.2
+and TLS 1.3 layouts; requires cryptography.x509 and degrades to empty
+certificate metadata when it is unavailable).  TLS payloads are never
+decrypted unless the caller passes ``tls_keylog=...`` (a user-supplied
+SSLKEYLOGFILE): only then are matching TLS 1.2 AES-GCM flows decrypted into
+``tls.decrypted_flows`` / ``tls.http_requests`` and flagged
+``tls.keylog_used``.  Shared implementation lives in :mod:`netops.pcap.streams`
+so the scapy and raw engines agree.
 """
 from __future__ import annotations
 
@@ -93,10 +106,12 @@ from typing import Any
 from .streams import (
     MAX_CONV_FRAMES,
     MAX_TCP_STREAMS,
+    TLS_KEYLOG_NOTE,
     TlsHandshakeMetadata,
     _dns_read_name as _dns_read_name,
     _parse_dns_message,
     build_frame_record,
+    load_tls_keylog,
     summarize_tcp_stream,
 )
 
@@ -407,6 +422,40 @@ def _build_tcp_streams(flows: dict, limit: int = MAX_TCP_STREAMS) -> list[dict]:
     return _all_tcp_streams(flows)[:limit]
 
 
+def _build_tls_evidence(tls: dict, tls_failures: list[dict], tls_meta: TlsHandshakeMetadata,
+                        flows: dict, reference_ts: float | None,
+                        keylog_entries: dict[str, bytes] | None) -> dict:
+    """Assemble the top-level tls block shared by both analyzer engines.
+
+    Certificate metadata is always present (empty lists / None when absent or
+    when cryptography.x509 is unavailable).  Keylog decryption fields are only
+    added when the caller supplied ``tls_keylog``; without it the evidence
+    shape and work are unchanged.
+    """
+    tls_meta.scan_flow_streams(flows)
+    cert_fields = tls_meta.certificate_fields(reference_ts=reference_ts)
+    out: dict = {
+        "client_hellos": tls["client_hellos"],
+        "server_hellos": tls["server_hellos"],
+        "sni": tls["sni"],
+        "alerts": tls["alerts"][:50],
+        "handshake_failures": tls_failures,
+        "client_versions": tls_meta.client_versions,
+        "server_versions": tls_meta.server_versions,
+        "cipher_suites": tls_meta.cipher_suites,
+        "certificates": cert_fields["certificates"],
+        "certificate_count": cert_fields["certificate_count"],
+        "certificate_expired": cert_fields["certificate_expired"],
+    }
+    if keylog_entries is not None:
+        decrypted = tls_meta.decrypt_keylog_flows(flows, keylog_entries)
+        out["decrypted_flows"] = decrypted["decrypted_flows"]
+        out["http_requests"] = decrypted["http_requests"]
+        out["keylog_used"] = decrypted["keylog_used"]
+        out["keylog_note"] = TLS_KEYLOG_NOTE
+    return out
+
+
 def _slow_dns_item(rec: dict) -> dict:
     return {"qname": rec["qname"], "qtype": rec["qtype"], "latency_ms": rec["latency_ms"],
             "rcode": rec["rcode"], "frame": rec["frame"], "query_frame": rec["query_frame"],
@@ -464,7 +513,8 @@ def _tcp_connect_metrics(flows: dict,
 
 def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
                    dns_slow_ms: int | float | None = None,
-                   tcp_slow_ms: int | float | None = None) -> dict[str, Any]:
+                   tcp_slow_ms: int | float | None = None,
+                   tls_keylog: str | Path | None = None) -> dict[str, Any]:
     dns_ms, tcp_ms = _slow_thresholds(dns_slow_ms, tcp_slow_ms)
     from scapy.all import (  # type: ignore
         ARP, DNS, DNSQR, DNSRR, ICMP, IP, IPv6, PcapReader, TCP, UDP,
@@ -493,6 +543,7 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
     slow_dns_all: list[dict] = []
     tls: dict[str, Any] = {"client_hellos": 0, "server_hellos": 0, "sni": [], "alerts": []}
     tls_meta = TlsHandshakeMetadata()
+    keylog_entries = load_tls_keylog(tls_keylog) if tls_keylog is not None else None
     icmp_by_tc: collections.Counter = collections.Counter()
     icmp_unreachable: list[dict] = []
     arp_requests: collections.Counter = collections.Counter()
@@ -764,7 +815,7 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
                             tflow["client_hello_frame"] = frames
                             tflow["client_hello_ts"] = ts
                         sni = _parse_sni(payload)
-                        tls_meta.add_client_hello(payload)
+                        tls_meta.add_client_hello(payload, fkey)
                         if sni:
                             tflow["sni"] = sni
                             if sni not in tls["sni"]:
@@ -772,7 +823,9 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
                     elif hs_type == 2:
                         tls["server_hellos"] += 1
                         tflow["server_hello"] = True
-                        tls_meta.add_server_hello(payload)
+                        tls_meta.add_server_hello(payload, fkey)
+                    elif hs_type == 11:
+                        tls_meta.add_certificate(payload, fkey, ts)
                 elif payload[:2] == b"\x15\x03":
                     protocols["tls"] += 1
                     level, desc_code, desc_name = _tls_alert_fields(payload)
@@ -947,16 +1000,8 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
             "slow_flows": slow_flows,
             "handshake_failures": [dict(x, reason="syn_no_reply") for x in syn_no_reply],
         },
-        "tls": {
-            "client_hellos": tls["client_hellos"],
-            "server_hellos": tls["server_hellos"],
-            "sni": tls["sni"],
-            "alerts": tls["alerts"][:50],
-            "handshake_failures": tls_failures,
-            "client_versions": tls_meta.client_versions,
-            "server_versions": tls_meta.server_versions,
-            "cipher_suites": tls_meta.cipher_suites,
-        },
+        "tls": _build_tls_evidence(tls, tls_failures, tls_meta, flows, ts_last,
+                                   keylog_entries),
         "icmp": {"by_type_code": dict(icmp_by_tc), "unreachable": icmp_unreachable},
         "arp": {
             "requests": sum(arp_requests.values()),
@@ -984,7 +1029,8 @@ def _analyze_scapy(path: str, target: str | None, max_packets: int | None,
 
 def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                  engine: str = "raw", dns_slow_ms: int | float | None = None,
-                 tcp_slow_ms: int | float | None = None) -> dict[str, Any]:
+                 tcp_slow_ms: int | float | None = None,
+                 tls_keylog: str | Path | None = None) -> dict[str, Any]:
     from .reader import iter_packets
 
     dns_ms, tcp_ms = _slow_thresholds(dns_slow_ms, tcp_slow_ms)
@@ -998,6 +1044,7 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
     slow_dns_all: list[dict] = []
     tls: dict[str, Any] = {"client_hellos": 0, "server_hellos": 0, "sni": [], "alerts": []}
     tls_meta = TlsHandshakeMetadata()
+    keylog_entries = load_tls_keylog(tls_keylog) if tls_keylog is not None else None
     tls_capture: dict[tuple, dict] = {}
     flows: dict[tuple, dict] = {}
     experts: list[dict] = []
@@ -1249,7 +1296,7 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                         tflow["client_hello_frame"] = frames
                         tflow["client_hello_ts"] = tsf
                     sni = _parse_sni(payload)
-                    tls_meta.add_client_hello(payload)
+                    tls_meta.add_client_hello(payload, fkey)
                     if sni:
                         tflow["sni"] = sni
                         if sni not in tls["sni"]:
@@ -1257,7 +1304,9 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                 elif hs_type == 2:
                     tls["server_hellos"] += 1
                     tflow["server_hello"] = True
-                    tls_meta.add_server_hello(payload)
+                    tls_meta.add_server_hello(payload, fkey)
+                elif hs_type == 11:
+                    tls_meta.add_certificate(payload, fkey, tsf)
             elif payload[:2] == b"\x15\x03":
                 protocols["tls"] += 1
                 level, desc_code, desc_name = _tls_alert_fields(payload)
@@ -1480,12 +1529,8 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
                 "connect_rtt_ms": connect_metrics, "slow_connects": slow_connects,
                 "slow_flows": slow_flows,
                 "handshake_failures": [dict(x, reason="syn_no_reply") for x in syn_no_reply]},
-        "tls": {"client_hellos": tls["client_hellos"], "server_hellos": tls["server_hellos"],
-                "sni": tls["sni"], "alerts": tls["alerts"][:50],
-                "handshake_failures": tls_failures,
-                "client_versions": tls_meta.client_versions,
-                "server_versions": tls_meta.server_versions,
-                "cipher_suites": tls_meta.cipher_suites},
+        "tls": _build_tls_evidence(tls, tls_failures, tls_meta, flows, ts_last,
+                                   keylog_entries),
         "icmp": {"by_type_code": dict(icmp_by_tc), "unreachable": icmp_unreachable},
         "arp": {"requests": sum(arp_requests.values()), "replies": arp_replies,
                 "unanswered": arp_unanswered[:50], "ip_mac_conflicts": ip_mac_conflicts},
@@ -1495,10 +1540,12 @@ def _analyze_raw(path: str, target: str | None, max_packets: int | None,
 
 def _analyze_fallback(path: str, target: str | None, max_packets: int | None,
                       dns_slow_ms: int | float | None = None,
-                      tcp_slow_ms: int | float | None = None) -> dict[str, Any]:
+                      tcp_slow_ms: int | float | None = None,
+                      tls_keylog: str | Path | None = None) -> dict[str, Any]:
     """Backwards-compatible entry point for the raw decoder (``meta.engine='fallback'``)."""
     return _analyze_raw(path, target, max_packets, engine="fallback",
-                        dns_slow_ms=dns_slow_ms, tcp_slow_ms=tcp_slow_ms)
+                        dns_slow_ms=dns_slow_ms, tcp_slow_ms=tcp_slow_ms,
+                        tls_keylog=tls_keylog)
 
 
 def _scapy_available() -> bool:
@@ -1535,7 +1582,8 @@ def _select_engine(path: str, requested: str, size: int,
 def analyze_pcap(path: str | Path, target: str | None = None, max_packets: int | None = None,
                  engine: str = "auto", dns_slow_ms: int | float | None = None,
                  tcp_slow_ms: int | float | None = None,
-                 raw_auto_min_bytes: int | float | None = None) -> dict[str, Any]:
+                 raw_auto_min_bytes: int | float | None = None,
+                 tls_keylog: str | Path | None = None) -> dict[str, Any]:
     """Analyze a pcap/pcapng capture into ``netops.pcap-evidence.v1``.
 
     ``engine`` is ``'auto'`` (default: raw for large Ethernet captures, scapy
@@ -1550,6 +1598,13 @@ def analyze_pcap(path: str | Path, target: str | None = None, max_packets: int |
     environment variable; an explicit kwarg wins over the env var; must be a
     positive whole number).  Invalid values raise ``ValueError``.  See the
     module docstring for details and the resulting ``meta.engine`` values.
+
+    ``tls_keylog`` optionally points at an SSLKEYLOGFILE.  Only when it is
+    supplied are matching TLS 1.2 AES-GCM flows decrypted (with the user's
+    keys) into ``tls.decrypted_flows`` / ``tls.http_requests``; without it no
+    decryption is attempted and no keylog fields are added.  Missing/unreadable
+    keylog files or unmatched entries simply leave traffic encrypted and never
+    affect the remaining evidence.
     """
     p = Path(path)
     if not p.exists():
@@ -1561,10 +1616,13 @@ def analyze_pcap(path: str | Path, target: str | None = None, max_packets: int |
     mode = _select_engine(str(p), requested, p.stat().st_size, raw_auto_min_bytes=raw_min)
     if mode == "raw":
         return _analyze_raw(str(p), target, max_packets, engine="raw",
-                            dns_slow_ms=dns_ms, tcp_slow_ms=tcp_ms)
+                            dns_slow_ms=dns_ms, tcp_slow_ms=tcp_ms,
+                            tls_keylog=tls_keylog)
     try:
         return _analyze_scapy(str(p), target, max_packets,
-                              dns_slow_ms=dns_ms, tcp_slow_ms=tcp_ms)
+                              dns_slow_ms=dns_ms, tcp_slow_ms=tcp_ms,
+                              tls_keylog=tls_keylog)
     except ImportError:
         return _analyze_raw(str(p), target, max_packets, engine="raw",
-                            dns_slow_ms=dns_ms, tcp_slow_ms=tcp_ms)
+                            dns_slow_ms=dns_ms, tcp_slow_ms=tcp_ms,
+                            tls_keylog=tls_keylog)

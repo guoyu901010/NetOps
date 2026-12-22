@@ -8,6 +8,78 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+> Final polish round before real-device integration: SNMPv3 DES-CBC privacy and Q-BRIDGE link_type
+> hints, TLS certificate metadata and optional SSLKEYLOGFILE TLS 1.2 decryption, a per-process TCP
+> connection/throughput view, explicit `update --install`, GUI inventory SNMP advanced fields, and
+> a validated `release.yml` workflow_dispatch run. Published as a GitHub pre-release; Windows
+> binaries remain signed with the project's self-signed development certificate (`CN=NetOps Local
+> Code Signing`, internal evaluation — not publicly trusted).
+
+### Added
+
+- **SNMPv3 DES-CBC privacy** (RFC 3414): `snmp_v3_priv_protocol: des` / `des-cbc` (aliases
+  normalised; 3DES is not a standard USM privacy protocol and is rejected with a clear message).
+  Privacy key is the first 16 bytes of the localized key (MD5/SHA-1 vectors per RFC 3414 A.5;
+  SHA-2 uses the same truncation); DES pre-IV/salt/IV rules, per-message salt counter (boots ||
+  local counter) and 0..7-byte padding follow RFC 3414 §8.1.1. AuthPriv + DES is covered by fake
+  agent end-to-end tests for all auth protocols; DES needs `cryptography` (already bundled).
+- **Q-BRIDGE link_type hints**: new `dot1qVlanStaticUntaggedPorts` walk and conservative
+  `infer_link_type(pvid, egress_vlans, untagged_vlans)` → `interfaces[].link_type` is `access`
+  only when egress == {PVID} and PVID is untagged, and `trunk` only when there are multiple egress
+  VLANs with some tagged membership and untagged ⊆ {PVID}; everything else stays `None`. Missing
+  untagged/PVID/mapping data yields warnings, never guesses. Limitation: access ports carrying an
+  extra tagged VLAN (e.g. voice) look like trunk in the static table.
+- **TLS certificate metadata**: `tls.certificates` (up to 8, leaf first; `subject`, `issuer`,
+  `not_before`, `not_after`, `serial`, `sha256`, `san`, `is_expired`), `tls.certificate_count` and
+  `tls.certificate_expired`. TLS 1.2 and TLS 1.3 Certificate layouts are supported; flow-level TCP
+  reassembly handles coalesced records and split handshakes; expiry is evaluated at the capture
+  timestamp. Parsing is optional (`cryptography.x509`); malformed certificates or a missing
+  library leave the metadata empty without breaking the rest of the evidence.
+- **Optional TLS 1.2 decryption with a user-supplied SSLKEYLOGFILE**:
+  `analyze_pcap(..., tls_keylog=path)` and CLI `analyze-pcap --tls-keylog PATH` /
+  `run --tls-keylog PATH`. With a keylog, matching TLS 1.2 AES-GCM flows are decrypted and
+  reported as `tls.decrypted_flows` (≤8), `tls.http_requests` (≤20), `tls.keylog_used` and
+  `tls.keylog_note`; HTTP/1.x request lines + Host are extracted. Without a keylog nothing is
+  decrypted and no keylog fields are added. Only TLS 1.2 AES-GCM (SHA-256/SHA-384 PRF) is
+  supported; TLS 1.3, ChaCha20-Poly1305, CBC and renegotiation are not.
+- **Per-process TCP connection / throughput view** (`netops/netusage.py`, Windows IP Helper ctypes,
+  no new dependencies): `list_tcp_connections()` (IPv4 + IPv6 via GetExtendedTcpTable + process
+  names), `system_net_io()` (GetIfTable2, filtering-driver interfaces excluded), best-effort
+  per-connection byte counters (`GetPerTcpConnectionEStats`) with a strict plausibility gate
+  (garbage/unsupported results are discarded, never reported as throughput), `snapshot()` and
+  `sample_rates()`. New CLI `netops netstat [--top N] [--watch SECONDS] [--count N]
+  [--connections] [--json] [--out FILE]` and read-only Web `GET /api/netstat?top=10`.
+  On machines where eStats is unavailable (including the current test machine) the CLI shows
+  per-process connection counts plus **system-level** throughput and says so explicitly.
+- **Explicit update install**: `netops update --install [--silent]` checks releases, downloads the
+  `NetOps-Setup.exe` asset, verifies its SHA-256 (asset digest / SHA256SUMS.txt), then launches the
+  installer (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` with `--silent`). New helpers
+  `prepare_installer`, `launch_installer`, `install_update`. Never runs without `--install`.
+- **GUI inventory editor — SNMP advanced fields**: `snmp_version` (2c/1/3), `snmp_timeout`,
+  `snmp_retries`, `snmp_bulk_size`, `snmp_v3_user`, `snmp_v3_auth_protocol`, `snmp_v3_auth_password`,
+  `snmp_v3_priv_protocol` (incl. `des`), `snmp_v3_priv_password`, `snmp_v3_context`; SNMP section
+  shown only for protocol=snmp, v3 fields enabled only for version=3; aliases/legacy values
+  normalised; empty/default values are not written; v3 fields are dropped when downgraded from
+  version 3; existing unknown fields are preserved; validation before saving.
+- **`release.yml` workflow_dispatch validated**: run
+  https://github.com/guoyu901010/NetOps/actions/runs/51062344192 on tag `v0.3.0` with
+  `publish=false` — build job success, publish job skipped, no Release created or modified.
+
+### Changed
+
+- GUI 「检查更新…」 now offers 是=download + SHA-256 verify + run the Setup installer, 否=open the
+  Release page, 取消=do nothing (never silent, never automatic). The settings hint text was updated.
+- README / netops README / ARCHITECTURE / 使用说明 refreshed for the v0.4.0 features and test counts.
+
+### Security
+
+- TLS decryption is strictly opt-in via a user-supplied SSLKEYLOGFILE; no key material is stored or
+  logged and no decryption is attempted without it. Per-connection stats are sanity-checked before
+  use. `update --install` launches an installer only with the explicit flag and after SHA-256
+  verification. `netstat` / `/api/netstat` are read-only.
+
 ## [0.3.0] - 2026-12-22
 
 > "Everything except real-device integration" round: SNMPv3/USM, SNMP robustness and L2 semantics,
@@ -259,7 +331,8 @@ signature. Source is released under the MIT License.
   version control; SNMP community strings are not written to evidence. The prebuilt packages use a
   self-signed development certificate and must not be presented as publicly trusted releases.
 
-[Unreleased]: https://github.com/guoyu901010/NetOps/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/guoyu901010/NetOps/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.4.0
 [0.3.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.3.0
 [0.2.1]: https://github.com/guoyu901010/NetOps/releases/tag/v0.2.1
 [0.2.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0

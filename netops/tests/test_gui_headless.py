@@ -907,25 +907,52 @@ class GuiHeadlessTests(unittest.TestCase):
         self.assertTrue(hasattr(self.app, "btn_check_update"))
         self.assertTrue(self._find_widgets_by_text(page, "软件更新"))
         self.assertTrue(self._find_widgets_by_text(page, "检查更新…"))
-        fake = {"current": "0.2.1", "latest": "0.3.0", "update_available": True,
+        fake = {"current": "0.3.0", "latest": "0.4.0", "update_available": True,
                 "release": {"html_url": "https://example.invalid/release"}}
+        # Cancel: nothing is opened or launched.
         with mock.patch("netops.update.check_update", return_value=fake), \
-                mock.patch("netops.gui.pages_settings.messagebox.askyesno", return_value=False) as ask, \
-                mock.patch("netops.gui.pages_settings.webbrowser.open") as open_url:
+                mock.patch("netops.gui.pages_settings.messagebox.askyesnocancel", return_value=None) as ask, \
+                mock.patch("netops.gui.pages_settings.webbrowser.open") as open_url, \
+                mock.patch("netops.update.prepare_installer") as prep:
             self.app._check_update()
             self._pump(15.0)
         ask.assert_called_once()
-        self.assertIn("0.3.0", ask.call_args[0][1])
+        self.assertIn("0.4.0", ask.call_args[0][1])
         open_url.assert_not_called()
-        with mock.patch("netops.update.check_update",
-                        return_value={"current": "0.2.1", "latest": "0.2.1",
-                                      "update_available": False, "release": {}}), \
+        prep.assert_not_called()
+        # "No" opens the Release page in the browser.
+        with mock.patch("netops.update.check_update", return_value=fake), \
+                mock.patch("netops.gui.pages_settings.messagebox.askyesnocancel", return_value=False), \
+                mock.patch("netops.gui.pages_settings.webbrowser.open") as open_url:
+            self.app._check_update()
+            self._pump(15.0)
+        open_url.assert_called_once_with("https://example.invalid/release")
+        # "Yes": prepare_installer -> launch_installer -> info dialog (never silent).
+        art = {"path": "C:/tmp/NetOps-Setup.exe", "sha256": "ab" * 32, "size": 10,
+               "name": "NetOps-Setup.exe"}
+        with mock.patch("netops.update.check_update", return_value=fake), \
+                mock.patch("netops.gui.pages_settings.messagebox.askyesnocancel", return_value=True), \
+                mock.patch("netops.update.prepare_installer", return_value=art) as prep, \
+                mock.patch("netops.update.launch_installer", return_value=4242) as launch, \
                 mock.patch("netops.gui.pages_settings.messagebox.showinfo") as info:
+            self.app._check_update()
+            self._pump(20.0)
+        prep.assert_called_once()
+        launch.assert_called_once_with("C:/tmp/NetOps-Setup.exe")
+        self.assertTrue(info.called)
+        self.assertIn("4242", info.call_args[0][1])
+        self.assertIn("已启动", info.call_args[0][1])
+        # no update: info only, no installer.
+        with mock.patch("netops.update.check_update",
+                        return_value={"current": "0.4.0", "latest": "0.4.0",
+                                      "update_available": False, "release": {}}), \
+                mock.patch("netops.gui.pages_settings.messagebox.showinfo") as info, \
+                mock.patch("netops.update.prepare_installer") as prep:
             self.app._check_update()
             self._pump(15.0)
         info.assert_called_once()
         self.assertIn("最新", info.call_args[0][1])
-
+        prep.assert_not_called()
     def test_device_online_batch_hard_timeout_marks_timed_out_rows(self):
         inv = self.tmpdir / "inventory.json"
         inv.write_text(json.dumps({"devices": [

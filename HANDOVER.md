@@ -900,3 +900,61 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 
 ### 27.9 文档最终提交
 - 代码/发布 commit `fbaf801` → CI run [51054945522](https://github.com/guoyu901010/NetOps/actions/runs/51054945522) success；tag `v0.3.0` → [51055724493](https://github.com/guoyu901010/NetOps/actions/runs/51055724493) success；其后 docs-only commit（HANDOVER §27 / NEXT_SESSION / README CI 行 / release 资产）→ 再等 CI 绿。最新 main SHA 以 `git log -1` 为准。
+
+---
+
+## 28. 2026-12-22 深夜：v0.4.0 pre-release（真机联调前的最后打磨）
+
+用户：「真机联调放最后 还有什么要优化的 一次性优化完」→ Lead + 5 teammate（复用 snmp-pro / inv-gui / pcap-pro / ops-cli + 新 net-probe）完成 task-10..14；lead 接 CLI `netstat`、`--tls-keylog`、GUI 更新安装流程、docs、build、release；并实际触发 `release.yml` workflow_dispatch 验证。
+
+### 28.1 结果总览
+- 版本 `0.3.0` → **0.4.0**（4 处版本源）。
+- 测试 **1253 tests / 48 files**（1104 → 1253，+149；+2 测试文件：test_netusage.py、test_cli_netstat.py）。
+- 覆盖率 **83.69% line / 78.74% branch（combined 82.37%）**（14,142/16,898 lines，4,822/6,124 branches）（见 README / netops README）。
+- `ruff check .`、`mypy`（3 文件）通过；SBOM 由 CI 上传。
+- 构建（从 release commit）：__BUILD28__
+- 托管 CI：main `__MAIN28__` → __MAIN28_RUN__；tag `v0.4.0` → __TAG28_RUN__；docs commit → __DOCS28_RUN__。
+- Release id `__REL28__`，<https://github.com/guoyu901010/NetOps/releases/tag/v0.4.0>；4 资产 hash 见 §28.7 / README。
+- `release.yml` workflow_dispatch 已实跑：run [51062344192](https://github.com/guoyu901010/NetOps/actions/runs/51062344192)（ref v0.3.0，publish=false）→ build job **success**，publish job **skipped**，未创建/修改任何 Release。
+- 旧 0.3.0 dist 已移到 `%TEMP%\netops-dist-0.3.0-backup`；旧 release 全部保留；SignPath 仍暂缓；真机联调未做。
+
+### 28.2 task-10 `snmp-pro`：SNMPv3 DES-CBC + Q-BRIDGE link_type
+- **DES-CBC**（RFC 3414）：`snmp_v3_priv_protocol` 接受 `des`/`des-cbc`（norm→`des`）；3DES 明确拒绝。privacy key=localized key 前 16 字节（MD5/SHA-1 按 RFC 3414 A.5 向量；SHA-2 同规则截断）；pre-IV/salt/IV 规则、salt=boots||local counter、0..7 字节补零与解密容忍任意 pad；`cryptography` decrepit TripleDES(K,K,K) 等价单 DES。测试：已知向量（单 DES 块 85e81354… / NIST CBC）、USM 密钥向量、fake agent 端到端 authPriv DES（全部 auth 协议）、snmp_get 6×DES、错误路径/3DES 拒绝。test_snmp_v3 44→53。
+- **link_type 推断**：新增 dot1qVlanStaticUntaggedPorts 遍历（共 7 张 L2 表）+ `infer_link_type(pvid, egress_vlans, untagged_vlans)`：access = egress=={PVID} 且 PVID untagged；trunk = ≥2 egress 且存在 tagged 且 untagged⊆{PVID}；其它 None。缺 untagged/PVID/mapping → None + warnings；不覆盖已有非 None。限制：access+voice VLAN 静态表下会判 trunk（已文档化）。test_snmp 132→136。
+
+### 28.3 task-11 `inv-gui`：设备清单 SNMP 高级字段
+- inventory_dialog 新增：snmp_version（空/2c/1/3）、snmp_timeout、snmp_retries、snmp_bulk_size、snmp_v3_user、snmp_v3_auth_protocol、snmp_v3_auth_password（掩码）、snmp_v3_priv_protocol（含 des）、snmp_v3_priv_password（掩码）、snmp_v3_context；表单改 ScrollFrame（dialog 1295 行）。
+- 规则：空值不写；snmp_version 仅显式选/原有才写；v3 字段仅 version=3 保存（降级时丢弃）；protocol=ssh 时保留隐藏不清理；类型校验（timeout>0、retries/bulk 非负整数、协议枚举）；别名回填（v3→3、v2c→2c、snmpv3 protocol→snmp+version3、hmac-sha256→sha256、des-cbc→des）；保存失败不写文件；未知字段保留；测试 20→36。
+
+### 28.4 task-12 `pcap-pro`：TLS 证书元数据 + SSLKEYLOGFILE TLS1.2 解密
+- 证书：`tls.certificates`（≤8 叶优先、去重；subject/issuer/not_before/not_after/serial/sha256/san/is_expired）、`certificate_count`、`certificate_expired`；TLS1.2/TLS1.3 Certificate 布局、流级 TCP 重组（合并记录、拆分段）、过期按抓包时间戳；cryptography.x509 可选；畸形/缺库降级不崩。
+- **keylog 解密（stretch 已完成）**：`analyze_pcap(..., tls_keylog=path)`；`tls.decrypted_flows`（≤8）、`tls.http_requests`（≤20）、`tls.keylog_used`、`tls.keylog_note`。仅 TLS1.2 AES-GCM（0x009C–0x00A7、0x00AA–0x00AF、0xC02B–0xC032），TLS1.2 PRF/key block/AEAD（nonce=fixed_iv||explicit、AAD=seq||type||version||len），HTTP/1.x 请求行+Host 多请求。无 keylog → 无字段、不解密；TLS1.3/ChaCha20/CBC/重协商不支持。测试 +15（含独立 PRF/AES-GCM 构造）；pcap 套件 123 OK + 回归 85 OK。
+
+### 28.5 task-13 `ops-cli`：update --install / --silent
+- `netops/update.py` 新 helper：`prepare_installer(release, dest_dir=None, timeout=30)`（选 Setup 资产、下载+sha256 校验、默认 `%TEMP%\NetOps-Update\run-*` 唯一目录）、`launch_installer(path, silent=False)`（Popen(argv list), shell=False；silent: `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`）、`install_update(...)`。
+- CLI：`update --install [--silent]`（与 --check/--download 互斥）；无更新 exit 0 不下载；有更新→下载校验→启动并打印 path/sha/pid；`--install --json`；`--silent` 无 --install 报错（不联网）；错误 stderr/exit 1 无 traceback。test_update 28→57（+29）。
+
+### 28.6 task-14 `net-probe`：按进程连接/吞吐（netusage）
+- 新 `netops/netusage.py`（1138 行，纯 stdlib ctypes）：GetExtendedTcpTable（IPv4+IPv6, TCP_TABLE_OWNER_PID_ALL）→ `{proto,local,remote,state,pid,process}`；进程名 OpenProcess+QueryFullProcessImageNameW；GetIfTable2 系统收发（过滤过滤驱动接口，FilterInterface=0）；GetPerTcpConnectionEStats 每连接字节 best-effort + 严格合理性门（实测本机 API rc=0 但返回堆垃圾 → 8/8 被拒 → stats_available=False，绝不输出假吞吐）；`snapshot()` / `sample_rates()`（bytes/s）。
+- `webui.py` 新增 `GET/HEAD /api/netstat?top=10`（无状态只读；非法 top→10）；test_netusage 64 项、test_webui +3。
+- Lead 接 CLI：`netops netstat [--top N] [--watch 秒] [--count N] [--connections] [--json] [--out f]`（单次快照 / watch 采样系统级与可得每进程速率；无 eStats → 明确提示仅系统级）；新增 test_cli_netstat 9 项。实测本机 143–190 条连接、系统吞吐约 21 KiB/s in、640 KiB/s out；per-connection stats 不可用（warning）。
+
+### 28.7 Lead 集成 / 构建 / 发布 / 文档
+- Lead 改动：pages_settings `_check_update` 改 askyesnocancel（是=下载并运行安装器；否=浏览器打开 Release；取消=不更新）→ `_run_bg("下载更新")` → `prepare_installer` → `launch_installer` → 提示 PID/SHA；提示文案更新。
+- CLI：新 `netstat` 子命令 + `_pcap_options` 支持 `--tls-keylog`（analyze-pcap 与 run）+ 其 parser；`test_gui_headless` 更新更新流程测试；gui_split 基线更新（SettingsMixin `_build_settings`/`_check_update`）；新 `test_cli_netstat.py`。
+- 文档：README / netops README / ARCHITECTURE / 使用说明 / CHANGELOG `[0.4.0] - 2026-12-22` / 本 §28 / NEXT_SESSION。
+- 构建：`Move-Item dist %TEMP%\netops-dist-0.3.0-backup` → `pwsh -File build_dist.ps1` → __BUILD28__
+- 托管 CI / Release：见 §28.1；资产：__ASSETS28__
+- 验证：解压 selftest 8/8；NetOpsCLI --version 0.4.0；`--help` 含 netstat / update --install；安装器 silent 冒烟 __SMOKE28__。
+
+### 28.8 仍待 / 明确未做（别误称已完成）
+- **真机联调**（用户始终放最后）——所有网络路径仍为 mock/合成 agent。
+- **TLS 解密** 仅限「用户提供 SSLKEYLOGFILE 的 TLS 1.2 AES-GCM」；TLS1.3/ChaCha20/CBC 等不支持；无 keylog 不解密。TLS 证书链不验签/不查吊销/不校验主机名。
+- **按进程吞吐**：本机 GetPerTcpConnectionEStats 不可用 → 仅连接数 + 系统级吞吐；eStats 可用机器上自动出现每进程字节/速率（sanity 门为启发式）。
+- SNMPv3：DES 已支持；3DES 非标准不支持。Q-BRIDGE link_type 仅静态表、access+voice VLAN 可能判 trunk；不推断动态 VLAN。
+- 自动更新：`--install` 显式确认 → 下载校验 Setup → 启动安装器（不等待/不确认安装结果、可触发 UAC）；无静默自动更新/无自替换。GUI 检查更新需用户点「是」下载并运行。
+- 旧 v0.1.0/v0.2.0/v0.2.1/v0.3.0 资产保留；SignPath 仍暂缓；真实鼠标级 GUI 验收未做（Tk+CUA 限制）；1 个 Pillow advisory（无 fix）；`test_gui_split` 115 方法。
+
+### 28.9 文档最终提交
+- 代码/发布 commit `__MAIN28__` → CI __MAIN28_RUN__；tag v0.4.0 → __TAG28_RUN__；其后 docs-only commit（§28 / NEXT_SESSION / README CI 行 / release 资产）→ CI。最新 main 以 `git log -1` 为准。
+

@@ -246,6 +246,9 @@ def _pcap_options(args, cfg) -> dict:
             value = section.get(key)
         if value is not None:
             out[key] = value
+    tls_keylog = getattr(args, "tls_keylog", None)
+    if tls_keylog:
+        out["tls_keylog"] = tls_keylog
     return out
 
 
@@ -574,19 +577,59 @@ def cmd_trend(args, cfg) -> int:
 
 
 def cmd_update(args, cfg) -> int:
-    """Check GitHub Releases for updates; optionally download + sha256-verify a zip.
+    """Check GitHub Releases for updates; optionally download or install them.
 
-    Never installs or replaces anything: ``--download DIR`` only writes the
-    verified release asset into DIR. Exit 1 with a plain ``error:`` message on
-    stderr (no traceback) for network / API / checksum failures.
+    Modes: default/``--check`` only queries; ``--download DIR`` downloads and
+    sha256-verifies the release zip; ``--install`` downloads and
+    sha256-verifies the Setup installer and launches it (``--silent`` adds the
+    Inno Setup silent flags). The installer is launched only with an explicit
+    ``--install`` flag; nothing runs in the default/check/download modes.
+    Exit 1 with a plain ``error:`` message on stderr (no traceback) for
+    network / API / checksum / missing-asset / launch failures.
     """
-    from .update import UpdateError, check_update, download_update, format_update_text
+    from .update import (UpdateError, check_update, download_update,
+                         format_update_text, install_update)
 
     timeout = getattr(args, "timeout", None)
     json_mode = bool(getattr(args, "json", False))
     download_dir = getattr(args, "download", None)
+    install_mode = bool(getattr(args, "install", False))
+    silent = bool(getattr(args, "silent", False))
     try:
+        if silent and not install_mode:
+            raise UpdateError("--silent 只能与 --install 一起使用（不会在未显式指定 --install 时运行安装器）")
         info = check_update(timeout=timeout)
+        if install_mode:
+            if not info.get("update_available"):
+                current = info.get("current") or "未知"
+                if json_mode:
+                    payload = dict(info)
+                    payload.update({"started": False, "up_to_date": True})
+                    _print_json(payload)
+                else:
+                    print(f"当前已是最新版本: {current}（无需安装）")
+                return 0
+            release = info.get("release")
+            if not isinstance(release, dict):
+                raise UpdateError("检测到可用更新，但 Release 缺少可下载的 Setup 安装器信息")
+            installed = install_update(release, silent=silent, timeout=timeout)
+            if not isinstance(installed, dict):
+                installed = {}
+            started = bool(installed.get("started", True))
+            if json_mode:
+                payload = dict(info)
+                payload.update(installed)
+                payload["started"] = started
+                payload["install"] = installed
+                _print_json(payload)
+            else:
+                print(f"已下载安装器: {installed.get('path') or ''}")
+                print(f"SHA256: {installed.get('sha256') or ''}")
+                if started:
+                    print("已启动安装器" + ("（静默安装）" if silent else "（图形界面）"))
+                else:
+                    print("安装器未启动")
+            return 0
         if download_dir:
             release = info.get("release")
             if not isinstance(release, dict):
@@ -629,6 +672,162 @@ def cmd_web(args, cfg) -> int:
         return 1
     return int(result) if isinstance(result, int) and not isinstance(result, bool) else 0
 
+
+
+def _fmt_rate(value: Any) -> str:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return "-"
+    if not (v >= 0):
+        return "-"
+    if v >= 1024 * 1024:
+        return f"{v / 1024 / 1024:.2f} MiB/s"
+    if v >= 1024:
+        return f"{v / 1024:.1f} KiB/s"
+    return f"{v:.0f} B/s"
+
+
+def _netstat_text(snapshot: dict, rates: dict | None = None, *, top: int = 10,
+                  show_connections: bool = False) -> str:
+    """Human-readable rendering of one netusage snapshot (optionally with rates)."""
+    connections = snapshot.get("connections") or []
+    processes = snapshot.get("processes") or []
+    warnings = snapshot.get("warnings") or []
+    ts = snapshot.get("ts")
+    try:
+        when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts)))
+    except (TypeError, ValueError, OSError):
+        when = "-"
+    lines = [
+        f"TCP 连接快照 @ {when}：{len(connections)} 条连接，{len(processes)} 个进程（top {top}）",
+    ]
+    if rates is not None:
+        if rates.get("in_bps") is not None or rates.get("out_bps") is not None:
+            lines.append(
+                f"系统吞吐（{float(rates.get('elapsed') or 0):.1f}s）："
+                f"接收 {_fmt_rate(rates.get('in_bps'))} · 发送 {_fmt_rate(rates.get('out_bps'))}"
+            )
+        else:
+            lines.append("系统吞吐：不可用（无系统级收发计数）")
+    else:
+        sysinfo = snapshot.get("system")
+        if isinstance(sysinfo, dict):
+            lines.append(
+                f"系统累计：接收 {int(sysinfo.get('bytes_in') or 0)} B · 发送 {int(sysinfo.get('bytes_out') or 0)} B"
+                "（加 --watch 秒 可看实时速率）"
+            )
+    proc_rates = None
+    if rates is not None and isinstance(rates.get("processes"), list):
+        proc_rates = {int(p.get("pid")): p for p in rates["processes"] if isinstance(p, dict)}
+    lines.append("")
+    lines.append("按进程（连接数降序）：")
+    if not processes:
+        lines.append("  （没有 TCP 连接）")
+    else:
+        lines.append("  PID     进程                     连接  监听  已建立  接收速率      发送速率")
+        for p in processes[:top]:
+            rate = proc_rates.get(int(p.get("pid") or 0)) if proc_rates is not None else None
+            if proc_rates is not None:
+                in_txt = _fmt_rate(rate.get("in_bps")) if rate else "-"
+                out_txt = _fmt_rate(rate.get("out_bps")) if rate else "-"
+            else:
+                in_txt = out_txt = "—"
+            lines.append(
+                f"  {int(p.get('pid') or 0):<7} {str(p.get('process') or '(unknown)'):<24} "
+                f"{int(p.get('connections') or 0):>4}  {int(p.get('listen') or 0):>4}  "
+                f"{int(p.get('establish') or 0):>6}  {in_txt:<12}  {out_txt}"
+            )
+    if rates is not None and rates.get("processes") is None:
+        lines.append("")
+        lines.append("注：本机 GetPerTcpConnectionEStats 不可用（或未通过合理性校验），仅显示系统级吞吐与连接统计。")
+    if show_connections:
+        lines.append("")
+        lines.append("连接列表：")
+        for c in connections:
+            lines.append(
+                f"  {str(c.get('proto') or 'tcp'):<4} {str(c.get('local') or '?')} -> "
+                f"{str(c.get('remote') or '?')}  {str(c.get('state') or '?')}  "
+                f"pid={c.get('pid')} {c.get('process') or ''}"
+            )
+    if warnings:
+        lines.append("")
+        for w in warnings:
+            lines.append("warning: " + str(w))
+    return "\n".join(lines)
+
+
+def cmd_netstat(args, cfg=None) -> int:
+    """Read-only per-process TCP connection / throughput snapshot (Windows IP Helper)."""
+    from . import netusage
+
+    top = getattr(args, "top", 10)
+    interval = getattr(args, "interval", None)
+    count = getattr(args, "count", None)
+    show_connections = bool(getattr(args, "connections", False))
+    as_json = bool(getattr(args, "json", False))
+    out_path = getattr(args, "out", None)
+    try:
+        top = int(top)
+    except (TypeError, ValueError):
+        top = 10
+    payload: dict[str, Any] = {"schema": "netops.netstat.v1"}
+    if interval is None:
+        snap = netusage.snapshot(top=top)
+        if as_json:
+            payload["snapshot"] = snap
+            text = json.dumps(payload, ensure_ascii=False, indent=2)
+        else:
+            text = _netstat_text(snap, top=top, show_connections=show_connections)
+        print(text)
+    else:
+        if not (isinstance(interval, (int, float)) and not isinstance(interval, bool) and interval > 0):
+            print("error: --watch 必须是大于 0 的秒数", file=sys.stderr)
+            return 2
+        if count is None:
+            count = 3
+        try:
+            count = int(count)
+        except (TypeError, ValueError):
+            count = 3
+        if count < 0:
+            print("error: --count 不能为负数（0 表示直到 Ctrl+C）", file=sys.stderr)
+            return 2
+        samples: list[dict[str, Any]] = []
+        prev = netusage.snapshot(top=top)
+        try:
+            remaining = count if count > 0 else -1
+            while remaining != 0:
+                time.sleep(float(interval))
+                cur = netusage.snapshot(top=top)
+                rates = netusage.sample_rates(prev, cur)
+                if as_json:
+                    samples.append({"snapshot": cur, "rates": rates})
+                else:
+                    print(_netstat_text(cur, rates, top=top, show_connections=show_connections))
+                    print()
+                prev = cur
+                if remaining > 0:
+                    remaining -= 1
+        except KeyboardInterrupt:
+            print("\n已停止采样。", file=sys.stderr)
+            return 0
+        if as_json:
+            payload["samples"] = samples
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+    if out_path:
+        try:
+            if interval is None:
+                out_data = payload if as_json else {"schema": "netops.netstat.v1", "snapshot": snap}
+            else:
+                out_data = payload if as_json else {"schema": "netops.netstat.v1", "samples": samples}
+            out = Path(out_path)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(out_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as exc:
+            print(f"error: 写入 --out 失败: {exc}", file=sys.stderr)
+            return 1
+    return 0
 
 
 # ---------------------------- run ----------------------------
@@ -856,14 +1055,19 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--out", default=None)
     c.set_defaults(func=cmd_trend)
 
-    c = sub.add_parser("update", help="check GitHub Releases for updates; optionally download + sha256-verify a release zip (never installs)")
-    c.add_argument("--check", action="store_true", default=True,
-                   help="check for a newer release (default when neither --check nor --download is given)")
-    c.add_argument("--download", default=None, metavar="DIR",
-                   help="download the latest release zip into DIR and verify its sha256 (no install)")
+    c = sub.add_parser("update", help="check GitHub Releases for updates; optionally download a zip or explicitly --install the verified Setup (never runs without --install)")
+    mode = c.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", default=True,
+                      help="check for a newer release only (default mode when none of --download/--install is given)")
+    mode.add_argument("--download", default=None, metavar="DIR",
+                      help="download the latest release zip into DIR and verify its sha256 (does not install)")
+    mode.add_argument("--install", action="store_true",
+                      help="download + sha256-verify the latest Setup installer and launch it (never runs without --install; only this explicit flag runs the installer, never a silent auto-update)")
+    c.add_argument("--silent", action="store_true",
+                   help="with --install only: run the Inno Setup installer silently (/VERYSILENT /SUPPRESSMSGBOXES /NORESTART)")
     c.add_argument("--json", action="store_true", help="print machine-readable JSON")
     c.add_argument("--timeout", type=float, default=None, metavar="SECONDS",
-                   help="network timeout in seconds (check default 10, download default 30)")
+                   help="network timeout in seconds (check default 10, download/install default 30)")
     c.set_defaults(func=cmd_update)
 
     c = sub.add_parser("web", help="serve the read-only local Web console (GET only; binds 127.0.0.1 by default)")
@@ -873,6 +1077,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="TCP port (default 8765; 0 lets the OS pick a free port)")
     c.add_argument("--days", type=int, default=7, help="trend window in days (1..90, default 7)")
     c.set_defaults(func=cmd_web)
+
+    c = sub.add_parser("netstat", help="read-only per-process TCP connections + system/process throughput (Windows IP Helper)")
+    c.add_argument("--top", type=int, default=10, metavar="N", help="show top N processes by connection count (default 10)")
+    c.add_argument("--watch", dest="interval", type=float, default=None, metavar="SECONDS",
+                   help="sample repeatedly every SECONDS (system throughput; per-process when supported)")
+    c.add_argument("--count", type=int, default=None, metavar="N",
+                   help="with --watch: number of samples (default 3; 0 = until Ctrl+C)")
+    c.add_argument("--connections", action="store_true", help="also list every TCP connection")
+    c.add_argument("--json", action="store_true", help="print JSON (schema netops.netstat.v1)")
+    c.add_argument("--out", default=None, help="also write the JSON result to this path")
+    c.set_defaults(func=cmd_netstat)
 
     c = sub.add_parser("doctor", help="delivery/environment check: Npcap guidance, writable logs, config, inventory, admin")
     c.add_argument("--out", default=None)
@@ -895,6 +1110,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--dns-slow-ms", type=float, default=None, help="DNS slow-query threshold in ms (default 500 / config pcap.dns_slow_ms)")
     c.add_argument("--tcp-slow-ms", type=float, default=None, help="TCP connect slow threshold in ms (default 1000 / config pcap.tcp_slow_ms)")
     c.add_argument("--raw-auto-min-bytes", type=int, default=None, help="min file size for auto raw engine (default 524288 / config pcap.raw_auto_min_bytes)")
+    c.add_argument("--tls-keylog", default=None, metavar="PATH",
+                   help="optional SSLKEYLOGFILE to decrypt matching TLS 1.2 AES-GCM application data (never decrypts without it)")
     c.add_argument("--out", default=None)
     c.set_defaults(func=cmd_analyze_pcap)
 
@@ -918,6 +1135,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--dns-slow-ms", type=float, default=None)
     c.add_argument("--tcp-slow-ms", type=float, default=None)
     c.add_argument("--raw-auto-min-bytes", type=int, default=None)
+    c.add_argument("--tls-keylog", default=None, metavar="PATH", help="optional SSLKEYLOGFILE for TLS 1.2 AES-GCM decryption")
     c.add_argument("--capture", action="store_true")
     c.add_argument("--capture-out", default=None)
     c.add_argument("--iface", default=None)

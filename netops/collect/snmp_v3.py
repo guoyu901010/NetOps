@@ -3,10 +3,10 @@
 This module implements the small, read-only slice of SNMPv3 needed to poll
 switches and routers: RFC 3412 message framing, RFC 3414 USM (engine
 discovery, time window, msgID pairing, HMAC-MD5 / HMAC-SHA-1 authentication),
-RFC 7860 HMAC-SHA-2 authentication protocols (truncated MACs) and AES-CFB
-privacy (RFC 3826 AES-128; the common AES-192 / AES-256 extensions).  Only
-GET / GETNEXT / GETBULK requests are ever built; nothing is written to the
-device.
+RFC 7860 HMAC-SHA-2 authentication protocols (truncated MACs), AES-CFB
+privacy (RFC 3826 AES-128; the common AES-192 / AES-256 extensions) and
+RFC 3414 CBC-DES privacy (``des`` / ``des-cbc``).  Only GET / GETNEXT /
+GETBULK requests are ever built; nothing is written to the device.
 
 Public API
 ----------
@@ -19,6 +19,8 @@ Public API
 * :func:`password_to_key` / :func:`localize_key` / :func:`derive_key` -- USM key
   derivation (RFC 3414 A.2 / A.3, RFC 7860).
 * :func:`aes_cfb_encrypt` / :func:`aes_cfb_decrypt` -- AES-CFB-128 (cryptography).
+* :func:`des_cbc_encrypt` / :func:`des_cbc_decrypt` -- single DES-CBC via
+  TripleDES(K,K,K) (cryptography; RFC 3414 §8.1.1.2/8.1.1.3).
 
 Scope / limitations
 --------------------
@@ -26,14 +28,37 @@ Scope / limitations
   MAC lengths follow RFC 3414 (12 bytes for MD5/SHA-1) and RFC 7860 (16/24/32/48
   bytes for SHA-224/256/384/512).  Password minimum length is not enforced here
   (agents may reject short passwords with usmStatsWrongDigests).
-* Privacy protocols: none, aes/aes128, aes192, aes256.  AES-CFB uses the
-  RFC 3826 IV = salt(8) || engineBoots(4) || engineTime(4).  AES-192/256 need a
-  privacy key longer than the localized key of MD5/SHA-1/SHA-224; in that case
-  the key is deterministically extended with repeated H(Kul) chaining (a
-  non-standard but widely used extension) and truncated.  For guaranteed
-  standard interoperability prefer SHA-256 or stronger with AES-192/256.
-* DES / 3DES privacy is NOT implemented: configuring it raises a clear Chinese
-  SnmpError instead of silently downgrading.
+* Privacy protocols: none, aes/aes128, aes192, aes256, des (aliases des-cbc /
+  cbc-des).  AES-CFB uses the RFC 3826 IV = salt(8) || engineBoots(4) ||
+  engineTime(4).  AES-192/256 need a privacy key longer than the localized key
+  of MD5/SHA-1/SHA-224; in that case the key is deterministically extended with
+  repeated H(Kul) chaining (a non-standard but widely used extension) and
+  truncated.  For guaranteed standard interoperability prefer SHA-256 or
+  stronger with AES-192/256.
+* DES-CBC (RFC 3414 §8.1.1.1 / §8.1.1.2 / §8.1.1.3, privacy protocol
+  usmDESPrivProtocol) is supported in authPriv:
+  - The privacy secret is the localized privacy key (localized with the
+    *authentication* protocol hash, exactly as for AES) truncated to its first
+    16 octets.  RFC 3414 A.5.2 states this explicitly for SHA-1's 20-octet
+    localized key; MD5 already yields 16 octets.  SHA-2 auth hashes (>= 28
+    octets) are truncated to 16 by the same rule (extension beyond RFC 3414;
+    for classic DES interoperability prefer auth md5 or sha/sha1).
+  - First 8 octets of that 16-octet secret = DES key (single DES, 56 effective
+    bits); last 8 octets = pre-IV.
+  - msgPrivacyParameters = salt(8) = engineBoots(4, MSB first) || local 32-bit
+    counter(4, MSB first); the session increments the counter per message.
+    IV = pre-IV XOR salt.  (AES salts its 8-byte value differently: AES IV =
+    salt || boots || time, and privacyParameters carries that 8-byte salt.)
+  - The ScopedPDU is padded at the end to an 8-octet multiple for CBC; RFC 3414
+    says the pad value is irrelevant.  We pad with zero octets on encryption
+    and ignore the padding on decryption by honouring the ScopedPDU BER outer
+    length (trailing leftovers beyond 7 octets are rejected).
+  - Cryptography uses TripleDES(K,K,K) (EDE with identical keys equals single
+    DES; bare DES is no longer exposed).  DES requires the cryptography
+    package just like AES.
+* 3DES is NOT a standard USM privacy protocol (RFC 3414 defines CBC-DES only)
+  and is not implemented; ``3des``/``des3`` configuration is rejected with a
+  clear Chinese error pointing at des/aes instead of being silently mapped.
 * Transport is the plain UDP ``send_fn(bytes) -> bytes`` used by
   :mod:`netops.collect.snmp` (timeouts/retries handled by ``_exchange``).
 * v3 reports are mapped to clear Chinese errors; usmStatsUnknownEngineIDs and
@@ -111,10 +136,12 @@ _PRIV_PROTOCOLS: dict[str, _PrivProto] = {
     'aes128': _PrivProto('aes128', 'aes', 16, 16),
     'aes192': _PrivProto('aes192', 'aes', 24, 16),
     'aes256': _PrivProto('aes256', 'aes', 32, 16),
+    # RFC 3414 CBC-DES: the 16-octet USM secret = first 8 key + last 8 pre-IV.
+    'des': _PrivProto('des', 'des', 16, 8),
 }
 
 _AUTH_CHOICES = 'none/md5/sha/sha1/sha224/sha256/sha384/sha512'
-_PRIV_CHOICES = 'none/aes/aes128/aes192/aes256'
+_PRIV_CHOICES = 'none/aes/aes128/aes192/aes256/des'
 
 
 def normalize_auth_protocol(value: Any) -> str | None:
@@ -148,15 +175,17 @@ def normalize_priv_protocol(value: Any) -> str | None:
     text = value.strip().lower().replace('-', '').replace('_', '').replace(' ', '')
     if text in ('', 'none', 'nopriv'):
         return None
-    if text in ('des', 'des3', '3des'):
+    if text in ('des', 'descbc', 'cbcdes'):  # RFC 3414 CBC-DES (des / des-cbc)
+        return 'des'
+    if text in ('des3', '3des', 'tripledes', 'desede', 'tripledesede'):
         raise SnmpError(
-            'SNMPv3 隐私协议 des/3des 暂不支持（未实现 DES-CBC）；'
-            '请使用 aes/aes128/aes192/aes256'
+            'SNMPv3 隐私协议 3DES 不是标准 USM 隐私协议（RFC 3414 仅定义 CBC-DES）；'
+            '请使用 des（或 des-cbc）或 aes/aes128/aes192/aes256'
         )
     aliases = {'aes': 'aes128', 'aes128': 'aes128', 'aes192': 'aes192',
                'aes256': 'aes256'}
     if text not in aliases:
-        raise SnmpError(f'不支持的 SNMPv3 隐私协议: {value!r}（支持 {_PRIV_CHOICES}）')
+        raise SnmpError(f'不支持的 SNMPv3 隐私协议: {value!r}（支持 {_PRIV_CHOICES}；des 可写作 des-cbc）')
     return aliases[text]
 
 
@@ -193,7 +222,8 @@ class SnmpV3Config:
     ``auth_protocol`` to ``snmp_v3_auth_protocol`` (none/md5/sha/sha1/sha224/
     sha256/sha384/sha512); ``auth_password`` to ``snmp_v3_auth_password``;
     ``priv_protocol`` to ``snmp_v3_priv_protocol`` (none/aes/aes128/aes192/
-    aes256; des raises a clear unsupported error); ``priv_password`` to
+    aes256/des; des-cbc is accepted as an alias of des; 3DES is not a standard
+    USM protocol and raises a clear unsupported error); ``priv_password`` to
     ``snmp_v3_priv_password``; ``context`` to ``snmp_v3_context`` (default '').
     '''
 
@@ -237,7 +267,7 @@ class SnmpV3Config:
         if priv_name is not None:
             if auth_name is None:
                 raise SnmpError(
-                    'SNMPv3 隐私协议（authPriv）必须同时启用认证：'
+                    f'SNMPv3 隐私协议 {priv_name}（authPriv）必须同时启用认证：'
                     '请设置 snmp_v3_auth_protocol 与 snmp_v3_auth_password'
                     '（USM 不支持 noAuthPriv）'
                 )
@@ -353,12 +383,23 @@ def derive_key(password: str | bytes, engine_id: bytes, protocol: Any) -> bytes:
 
 def _privacy_key(priv_password: str | bytes, engine_id: bytes,
                  auth_proto: _AuthProto, priv_proto: _PrivProto) -> bytes:
-    '''Privacy key: localized password key, extended if the hash is shorter.
+    '''Privacy key material for ``priv_proto`` from the privacy password.
 
-    AES-128 only needs 16 bytes, which every supported hash provides.  For
-    AES-192/256 with MD5/SHA-1/SHA-224 the localized key is shorter than the
-    cipher key; it is deterministically extended as Kul || H(Kul) || ... and
-    truncated (non-standard extension; use SHA-256+ for standard-sized keys).
+    The password is converted/localized exactly like an authentication key
+    using the *authentication* protocol hash (RFC 3414 §2.6 / §8.2.1).
+    The required material length is the protocol's ``key_len``:
+
+    * DES-CBC: 16 octets.  RFC 3414 A.5.2 explicitly truncates SHA-1's
+      20-octet localized key to the first 16 octets for DES; MD5 already
+      yields 16.  First 8 octets = DES key, last 8 = pre-IV (see
+      :func:`_des_key_iv`).  SHA-2 auth hashes (>= 28 octets) are truncated
+      to 16 by the same rule (extension beyond RFC 3414).
+    * AES-128: 16 octets (every supported hash provides at least 16, so it is
+      the localized key prefix).
+    * AES-192/256: 24/32 octets.  SHA-256/384/512 provide them directly; with
+      MD5/SHA-1/SHA-224 the localized key is shorter than the cipher key and
+      is deterministically extended as Kul || H(Kul) || ... (non-standard
+      extension; use SHA-256+ for standard-sized keys).
     '''
     material = derive_key(priv_password, engine_id, auth_proto)
     need = priv_proto.key_len
@@ -439,6 +480,147 @@ def _encrypt_scoped_pdu(scoped_pdu: bytes, *, engine_boots: int, engine_time: in
     iv = _privacy_iv(salt, engine_boots, engine_time)
     return aes_cfb_encrypt(priv_key, iv, scoped_pdu), bytes(salt)
 
+
+# ---------------------------------------------------------------------------
+# DES-CBC privacy (RFC 3414 §8.1.1; usmDESPrivProtocol)
+# ---------------------------------------------------------------------------
+def _require_des() -> tuple[Any, Any, Any]:
+    '''Return (Cipher, TripleDES, CBC) from cryptography for single DES.
+
+    Bare DES is not exposed by cryptography; TripleDES(K, K, K) (EDE with
+    identical keys) is mathematically single DES.  The 24-byte repeated key
+    avoids cryptography's deprecated 8-byte single-key TripleDES form.
+    '''
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, modes as prim_modes
+    except Exception as exc:  # ImportError / binary load failure
+        raise SnmpError(
+            'SNMPv3 DES 隐私加密需要 cryptography 依赖（未安装或无法导入）；'
+            '请安装 cryptography 或改用 AES/authNoPriv/noAuthNoPriv'
+        ) from exc
+    tdes_cls: Any = None
+    try:  # cryptography >= 43 moved (deprecated) TripleDES into decrepit
+        from cryptography.hazmat.decrepit.ciphers import algorithms as decrepit_algorithms
+        tdes_cls = decrepit_algorithms.TripleDES
+    except Exception:
+        try:
+            from cryptography.hazmat.primitives.ciphers import algorithms as legacy_algorithms
+            tdes_cls = legacy_algorithms.TripleDES
+        except Exception as exc:
+            raise SnmpError(
+                '当前 cryptography 版本不提供 TripleDES，无法实现 DES-CBC；'
+                '请安装带 TripleDES 的 cryptography 或改用 AES'
+            ) from exc
+    try:
+        from cryptography.hazmat.decrepit.ciphers import modes as decrepit_modes
+        cbc_mode = decrepit_modes.CBC
+    except Exception:
+        cbc_mode = prim_modes.CBC
+    return Cipher, tdes_cls, cbc_mode
+
+
+def _check_des_params(key: Any, iv: Any) -> None:
+    if not isinstance(key, (bytes, bytearray, memoryview)) or len(key) != 8:
+        raise SnmpError('DES 密钥必须为 8 字节')
+    if not isinstance(iv, (bytes, bytearray, memoryview)) or len(iv) != 8:
+        raise SnmpError('DES-CBC IV 必须为 8 字节')
+
+
+def des_cbc_encrypt(key: bytes, iv: bytes, data: bytes) -> bytes:
+    '''Single DES-CBC encryption (RFC 3414 §8.1.1.2) with zero padding.
+
+    ``key``/``iv`` are 8 octets.  ``data`` is padded with zero octets at the
+    end only when its length is not already a multiple of 8 (RFC 3414: the
+    pad value is irrelevant; decryption ignores it).  Single DES is computed
+    as TripleDES(K, K, K).
+    '''
+    _check_des_params(key, iv)
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise SnmpError('DES-CBC 明文必须是 bytes')
+    payload = bytes(data)
+    if not payload:
+        return b''
+    pad = (-len(payload)) % 8
+    if pad:
+        payload += b'\x00' * pad
+    Cipher, tdes_cls, cbc_mode = _require_des()
+    encryptor = Cipher(tdes_cls(bytes(key) * 3), cbc_mode(bytes(iv))).encryptor()
+    return encryptor.update(payload) + encryptor.finalize()
+
+
+def des_cbc_decrypt(key: bytes, iv: bytes, data: bytes) -> bytes:
+    '''Single DES-CBC decryption (RFC 3414 §8.1.1.3).
+
+    The ciphertext length must be an integral multiple of 8 octets (otherwise
+    a clear :class:`SnmpError` is raised).  Returned plaintext may include the
+    sender's trailing CBC padding (0..7 octets); callers that parse a
+    ScopedPDU strip it by the BER outer length (see
+    :func:`decrypt_scoped_pdu`).
+    '''
+    _check_des_params(key, iv)
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise SnmpError('DES-CBC 密文必须是 bytes')
+    payload = bytes(data)
+    if not payload:
+        return b''
+    if len(payload) % 8 != 0:
+        raise SnmpError(f'DES-CBC 密文长度必须为 8 的整数倍，实际 {len(payload)} 字节')
+    Cipher, tdes_cls, cbc_mode = _require_des()
+    decryptor = Cipher(tdes_cls(bytes(key) * 3), cbc_mode(bytes(iv))).decryptor()
+    return decryptor.update(payload) + decryptor.finalize()
+
+
+def _require_8byte_salt(value: Any, label: str = 'SNMPv3') -> bytes:
+    '''Validate an 8-octet ``msgPrivacyParameters``/salt value -> bytes.'''
+    if not isinstance(value, (bytes, bytearray, memoryview)) or len(value) != 8:
+        raise SnmpError(f'{label} 隐私参数（salt）长度必须为 8 字节')
+    return bytes(value)
+
+
+def _des_salt(engine_boots: int, local_value: int) -> bytes:
+    '''RFC 3414 §8.1.1.1 salt = engineBoots(4, MSB first) || local32(4, MSB first).'''
+    if isinstance(engine_boots, bool) or not isinstance(engine_boots, int) or not 0 <= engine_boots <= 0x7FFFFFFF:
+        raise SnmpError(f'SNMPv3 DES engineBoots 必须在 0..2147483647: {engine_boots!r}')
+    if isinstance(local_value, bool) or not isinstance(local_value, int) or not 0 <= local_value <= 0xFFFFFFFF:
+        raise SnmpError(f'SNMPv3 DES 本地计数器必须在 0..4294967295: {local_value!r}')
+    return int(engine_boots).to_bytes(4, 'big') + int(local_value).to_bytes(4, 'big')
+
+
+def _des_key_iv(priv_secret: bytes, salt: bytes) -> tuple[bytes, bytes]:
+    '''RFC 3414 §8.1.1.1 DES key and IV from the 16-octet secret and 8-octet salt.
+
+    First 8 octets of the secret = DES key; last 8 octets = pre-IV;
+    IV = pre-IV XOR salt.  (For AES the IV is salt || boots || time instead
+    and the salt is carried in msgPrivacyParameters; see :func:`_privacy_iv`.)
+    '''
+    if not isinstance(priv_secret, (bytes, bytearray, memoryview)) or len(priv_secret) != 16:
+        raise SnmpError('DES 隐私密钥（secret）必须为 16 字节：前 8 字节 DES key、后 8 字节 pre-IV')
+    salt_bytes = _require_8byte_salt(salt, 'DES')
+    secret = bytes(priv_secret)
+    pre_iv = secret[8:16]
+    iv = bytes(a ^ b for a, b in zip(pre_iv, salt_bytes))
+    return secret[:8], iv
+
+
+def _encrypt_scoped_payload(scoped_pdu: bytes, *, priv_proto: _PrivProto,
+                            priv_key: bytes, engine_boots: int, engine_time: int,
+                            salt: bytes | None) -> tuple[bytes, bytes]:
+    '''Encrypt a ScopedPDU by protocol -> (ciphertext, msgPrivacyParameters).'''
+    if priv_proto.cipher == 'des':
+        if salt is None:
+            # Fixed per-message salt layout: boots || arbitrary local 32-bit id.
+            salt = _des_salt(engine_boots, int.from_bytes(os.urandom(4), 'big'))
+        salt_bytes = _require_8byte_salt(salt, 'DES')
+        des_key, iv = _des_key_iv(priv_key, salt_bytes)
+        return des_cbc_encrypt(des_key, iv, scoped_pdu), salt_bytes
+    if salt is None:
+        salt = os.urandom(8)
+    salt_bytes = _require_8byte_salt(salt, 'SNMPv3')
+    ciphertext, priv_params = _encrypt_scoped_pdu(
+        scoped_pdu, engine_boots=engine_boots, engine_time=engine_time,
+        priv_key=priv_key, salt=salt_bytes,
+    )
+    return ciphertext, priv_params
 
 
 # ---------------------------------------------------------------------------
@@ -556,7 +738,13 @@ def encode_v3_message(*, msg_id: int, msg_flags: int, engine_id: bytes,
     encrypted into an OCTET STRING.  When ``msg_flags`` has :data:`FLAG_AUTH`
     the HMAC is computed over the whole message with a zeroed
     ``msgAuthenticationParameters`` field and truncated to the protocol MAC
-    length.  ``salt`` may be injected for deterministic tests.
+    length.  ``salt`` (8 octets) may be injected for deterministic tests:
+    for AES it is the random 8-octet salt (IV = salt || boots || time); for
+    DES it must be the RFC 3414 salt = engineBoots(4) || local32(4) (IV =
+    pre-IV XOR salt).  When omitted, AES uses ``os.urandom(8)`` and DES uses
+    ``engineBoots(4) || os.urandom(4)``.  The encoder cannot update the
+    session's DES counter; :class:`SnmpV3Session` supplies its own
+    incrementing salt.
     '''
     if isinstance(msg_id, bool) or not isinstance(msg_id, int) or not 0 <= msg_id <= 0x7FFFFFFF:
         raise SnmpError(f'SNMPv3 msgID 必须在 0..2147483647: {msg_id!r}')
@@ -607,14 +795,9 @@ def encode_v3_message(*, msg_id: int, msg_flags: int, engine_id: bytes,
             raise SnmpError('SNMPv3 隐私协议需要隐私密码（snmp_v3_priv_password）')
         assert auth_proto is not None
         priv_key = _privacy_key(priv_password, engine_bytes, auth_proto, priv_proto)
-        if salt is None:
-            salt = os.urandom(8)
-        if not isinstance(salt, (bytes, bytearray, memoryview)) or len(salt) != 8:
-            raise SnmpError('SNMPv3 salt 必须是 8 字节')
-        salt_bytes = bytes(salt)
-        ciphertext, priv_params = _encrypt_scoped_pdu(
-            scoped_bytes, engine_boots=engine_boots, engine_time=engine_time,
-            priv_key=priv_key, salt=salt_bytes,
+        ciphertext, priv_params = _encrypt_scoped_payload(
+            scoped_bytes, priv_proto=priv_proto, priv_key=priv_key,
+            engine_boots=engine_boots, engine_time=engine_time, salt=salt,
         )
         msg_data = _snmp.encode_tlv(_snmp.TAG_OCTET_STRING, ciphertext)
     else:
@@ -873,13 +1056,58 @@ def _decode_v3_message(data: bytes) -> V3Message:
     )
 
 
+def _parse_scoped_pdu_with_padding(data: bytes) -> ScopedPdu:
+    '''Parse decrypted DES-CBC plaintext, ignoring the trailing CBC padding.
+
+    RFC 3414 §8.1.1.2 pads the plaintext to an 8-octet multiple with an
+    arbitrary value; §8.1.1.3 says decryption ignores the padding.  The
+    ScopedPDU's own outer BER length delimits the real bytes, so trailing
+    padding of 0..7 octets (any value) is skipped.  More than 7 trailing
+    octets is not valid DES padding and is rejected.
+    '''
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise SnmpError('ScopedPDU 必须是 bytes')
+    raw = bytes(data)
+    if not raw:
+        raise SnmpError('ScopedPDU 为空')
+    try:
+        tag, content, end = _snmp.decode_tlv(raw, 0)
+        if tag != _snmp.TAG_SEQUENCE:
+            raise SnmpError(f'ScopedPDU 外层应为 SEQUENCE(0x30)，实际 0x{tag:02X}')
+        if len(raw) - end > 7:
+            raise SnmpError(
+                f'DES-CBC 解密后 ScopedPDU 末尾存在 {len(raw) - end} 字节多余数据（填充最多 7 字节）'
+            )
+        return _parse_scoped_content(content)
+    except SnmpError:
+        raise
+    except Exception as exc:
+        raise SnmpError(f'ScopedPDU 解析失败: {type(exc).__name__}: {exc}') from exc
+
+
 def decrypt_scoped_pdu(encrypted: bytes, *, engine_boots: int, engine_time: int,
                        priv_params: bytes, priv_key: bytes,
                        priv_protocol: Any) -> ScopedPdu:
-    '''Decrypt an ``encryptedPDU`` OCTET STRING and parse the ScopedPDU.'''
+    '''Decrypt an ``encryptedPDU`` OCTET STRING and parse the ScopedPDU.
+
+    AES-CFB (RFC 3826): ``priv_key`` is the 16/24/32-octet cipher key;
+    IV = salt(8) || engineBoots(4) || engineTime(4); no padding.
+    DES-CBC (RFC 3414 §8.1.1): ``priv_key`` is the 16-octet USM secret (first
+    8 = DES key, last 8 = pre-IV); IV = pre-IV XOR priv_params(salt); the
+    ciphertext must be a multiple of 8 octets and trailing CBC padding is
+    ignored via the ScopedPDU BER length.
+    '''
     priv_proto = _priv_proto_of(priv_protocol)
     if priv_proto is None:
         raise SnmpError('SNMPv3 解密需要隐私协议（不能为 none）')
+    if priv_proto.cipher == 'des':
+        salt = _require_8byte_salt(priv_params, 'DES')
+        des_key, iv = _des_key_iv(priv_key, salt)
+        plain = des_cbc_decrypt(des_key, iv, bytes(encrypted))
+        try:
+            return _parse_scoped_pdu_with_padding(plain)
+        except SnmpError as exc:
+            raise SnmpError(f'SNMPv3 解密后的 ScopedPDU 无法解析（可能隐私密码/协议不匹配）: {exc}') from exc
     iv = _privacy_iv(priv_params, engine_boots, engine_time)
     plain = aes_cfb_decrypt(priv_key, iv, bytes(encrypted))
     try:
@@ -930,6 +1158,9 @@ class SnmpV3Session:
         self._synced_at: float | None = None
         self._discovered = False
         self._msg_id_counter = random.randint(1, 0x3FFFFFFE)
+        # RFC 3414 §8.1.1.1 DES salt local 32-bit integer: arbitrary start,
+        # incremented per encrypted message (wraps at 2**32).
+        self._des_local = random.randint(0, 0xFFFFFFFF)
         self._user_bytes = cfg.user.encode('utf-8')
         self._context_bytes = cfg.context.encode('utf-8')
         self._keys_cache: tuple[bytes, bytes | None, bytes | None] | None = None
@@ -959,6 +1190,12 @@ class SnmpV3Session:
         value = self._msg_id_counter
         self._msg_id_counter = (value % 0x7FFFFFFE) + 1
         return value
+
+    def _next_des_salt(self) -> bytes:
+        '''RFC 3414 §8.1.1.1 salt = engineBoots(4) || local counter(4).'''
+        local = self._des_local
+        self._des_local = (local + 1) & 0xFFFFFFFF
+        return _des_salt(self._engine_boots, local)
 
     def _current_engine_time(self) -> int:
         if self._synced_at is None:
@@ -1190,6 +1427,10 @@ class SnmpV3Session:
             flags = (FLAG_REPORTABLE
                      | (FLAG_AUTH if self.config.has_auth else 0)
                      | (FLAG_PRIV if self.config.has_priv else 0))
+            priv_salt: bytes | None = None
+            if self.config.has_priv and self.config.priv_protocol == 'des':
+                # DES salt layout is engineBoots || local counter (not random).
+                priv_salt = self._next_des_salt()
             payload = encode_v3_message(
                 msg_id=msg_id, msg_flags=flags, engine_id=self._engine_id,
                 engine_boots=self._engine_boots,
@@ -1199,6 +1440,7 @@ class SnmpV3Session:
                 auth_password=self.config.auth_password,
                 priv_protocol=self.config.priv_protocol,
                 priv_password=self.config.priv_password,
+                salt=priv_salt,
             )
             raw = _snmp._exchange(self._send_fn, payload, self._retries,
                                   self.target or 'SNMPv3', self._timeout)
@@ -1282,6 +1524,8 @@ __all__ = [
     'derive_key',
     'aes_cfb_encrypt',
     'aes_cfb_decrypt',
+    'des_cbc_encrypt',
+    'des_cbc_decrypt',
     'normalize_auth_protocol',
     'normalize_priv_protocol',
     'V3Header',

@@ -24,6 +24,9 @@ the public helpers; they simply contribute nothing.
 """
 from __future__ import annotations
 
+import datetime as _dt
+import hashlib
+import hmac
 import socket
 import struct
 from typing import Any
@@ -39,6 +42,34 @@ _PREFIX_BYTES = 2048
 # TLS list caps (defensive: hostile captures must not bloat the evidence).
 MAX_TLS_VERSIONS = 16
 MAX_TLS_CIPHER_SUITES = 128
+# Certificate metadata: output cap (leaves first), internal parsed cap and
+# per-message extraction cap (hostile captures must not bloat work/memory).
+MAX_TLS_CERTIFICATES = 8
+_MAX_TLS_CERTIFICATES_PARSED = 64
+_MAX_CERTS_PER_MESSAGE = 32
+# Opt-in SSLKEYLOGFILE decryption caps (TLS 1.2 AES-GCM only).
+MAX_DECRYPTED_FLOWS = 8
+MAX_DECRYPTED_HTTP_REQUESTS = 20
+_MAX_TLS_DECRYPT_BYTES = 262144
+TLS_KEYLOG_SOURCE = "user-supplied SSLKEYLOGFILE"
+TLS_KEYLOG_NOTE = ("使用用户提供 keylog 解密（SSLKEYLOGFILE；仅 TLS 1.2 AES-GCM 且匹配到 "
+                   "CLIENT_RANDOM 的流量；其余流量保持加密，无密钥时无法解密）")
+# TLS 1.2 AES-GCM cipher suite -> (AES key length, PRF hash for key expansion).
+TLS12_AES_GCM_SUITES: dict[int, tuple[int, str]] = {
+    0x009C: (16, "sha256"), 0x009D: (32, "sha384"),  # RSA
+    0x009E: (16, "sha256"), 0x009F: (32, "sha384"),  # DHE_RSA
+    0x00A0: (16, "sha256"), 0x00A1: (32, "sha384"),  # DH_RSA
+    0x00A2: (16, "sha256"), 0x00A3: (32, "sha384"),  # DHE_DSS
+    0x00A4: (16, "sha256"), 0x00A5: (32, "sha384"),  # DH_DSS
+    0x00A6: (16, "sha256"), 0x00A7: (32, "sha384"),  # DH_anon
+    0x00AA: (16, "sha256"), 0x00AB: (32, "sha384"),  # DHE_PSK
+    0x00AC: (16, "sha256"), 0x00AD: (32, "sha384"),  # RSA_PSK
+    0x00AE: (16, "sha256"), 0x00AF: (32, "sha384"),  # PSK
+    0xC02B: (16, "sha256"), 0xC02C: (32, "sha384"),  # ECDHE_ECDSA
+    0xC02D: (16, "sha256"), 0xC02E: (32, "sha384"),  # ECDH_ECDSA
+    0xC02F: (16, "sha256"), 0xC030: (32, "sha384"),  # ECDHE_RSA
+    0xC031: (16, "sha256"), 0xC032: (32, "sha384"),  # ECDH_RSA
+}
 
 DNS_PORTS = (53, 5353, 5355)
 HTTP_REQUEST_METHODS = (b"GET", b"POST", b"HEAD", b"PUT", b"DELETE", b"OPTIONS", b"PATCH")
@@ -244,6 +275,8 @@ def _tls_record_summary(payload: bytes) -> str | None:
             return "TLS ClientHello"
         if hs_type == 2:
             return "TLS ServerHello"
+        if hs_type == 11:
+            return "TLS Certificate"
         return "TLS handshake"
     if payload[:2] == b"\x15\x03":
         return "TLS alert"
@@ -657,12 +690,17 @@ def parse_tls_server_hello(payload: bytes) -> dict[str, list[str]] | None:
 
 
 class TlsHandshakeMetadata:
-    """Aggregate cleartext TLS handshake metadata across a capture.
+    """Aggregate cleartext TLS handshake and certificate metadata.
 
-    No TLS payload is decrypted; only ClientHello / ServerHello fields sent in
-    the clear are inspected.  cipher_suites exposes the server-selected
-    suite(s) when a ServerHello was parsed, otherwise the client-offered suites
-    from ClientHello records.  Lists are de-duplicated in first-seen order.
+    ClientHello / ServerHello fields sent in the clear are inspected alongside
+    Certificate messages (TLS 1.2 and TLS 1.3 layouts).  cipher_suites exposes
+    the server-selected suite(s) when a ServerHello was parsed, otherwise the
+    client-offered suites from ClientHello records.  Lists are de-duplicated
+    in first-seen order.  When a flow key is supplied, per-flow randoms /
+    selected version / cipher are remembered so Certificate parsing can pick
+    the right layout and the optional :meth:`decrypt_keylog_flows` helper can
+    decrypt TLS 1.2 AES-GCM application data with a caller-supplied
+    SSLKEYLOGFILE.  No traffic is decrypted without such user-provided keys.
     """
 
     def __init__(self) -> None:
@@ -670,6 +708,11 @@ class TlsHandshakeMetadata:
         self._server_versions: list[str] = []
         self._client_suites: list[str] = []
         self._server_suites: list[str] = []
+        self._flow_state: dict[Any, dict[str, Any]] = {}
+        self._leaf_certs: list[dict[str, Any]] = []
+        self._chain_certs: list[dict[str, Any]] = []
+        self._cert_hashes: set[str] = set()
+        self._cert_total = 0
 
     @staticmethod
     def _merge(target: list[str], values: list[str], cap: int) -> None:
@@ -679,17 +722,246 @@ class TlsHandshakeMetadata:
             if value not in target:
                 target.append(value)
 
-    def add_client_hello(self, payload: bytes) -> None:
+    def add_client_hello(self, payload: bytes, flow: Any = None) -> None:
         parsed = parse_tls_client_hello(payload)
         if parsed:
             self._merge(self._client_versions, parsed["versions"], MAX_TLS_VERSIONS)
             self._merge(self._client_suites, parsed["cipher_suites"], MAX_TLS_CIPHER_SUITES)
+        if flow is not None:
+            details = _tls_hello_details(payload, 1)
+            if details is not None:
+                state = self._flow_state.setdefault(flow, {})
+                if "client_random" not in state:
+                    state["client_random"] = details["random"]
+                    state["client_versions_raw"] = details["versions"]
+                    state["client_suites_raw"] = details["suites"]
 
-    def add_server_hello(self, payload: bytes) -> None:
+    def add_server_hello(self, payload: bytes, flow: Any = None) -> None:
         parsed = parse_tls_server_hello(payload)
         if parsed:
             self._merge(self._server_versions, parsed["versions"], MAX_TLS_VERSIONS)
             self._merge(self._server_suites, parsed["cipher_suites"], MAX_TLS_CIPHER_SUITES)
+        if flow is not None:
+            details = _tls_hello_details(payload, 2)
+            if details is not None:
+                state = self._flow_state.setdefault(flow, {})
+                if "server_random" not in state:
+                    state["server_random"] = details["random"]
+                    state["server_version"] = (details["versions"][0]
+                                                if details["versions"] else None)
+                    state["server_cipher"] = (details["suites"][0]
+                                               if details["suites"] else None)
+
+    def _store_certificate_ders(self, ders: list[bytes], ts: float | None = None) -> None:
+        """Parse DER certificates and record leaf/chain entries (dedupe by sha256)."""
+        for index, der in enumerate(ders):
+            parsed = _parse_x509_certificate(der, ts)
+            if parsed is None:
+                continue
+            digest = parsed["sha256"]
+            if digest in self._cert_hashes:
+                continue
+            if self._cert_total >= _MAX_TLS_CERTIFICATES_PARSED:
+                break
+            self._cert_hashes.add(digest)
+            self._cert_total += 1
+            (self._leaf_certs if index == 0 else self._chain_certs).append(parsed)
+
+    def _scan_tls_stream(self, data: bytes, flow: Any) -> None:
+        """Scan one reassembled direction for cleartext TLS handshake messages."""
+        records = _iter_tls_records(data)
+        if not records or records[0][1] != 0x16:
+            return
+        first_messages = _iter_handshake_messages(records[0][3])
+        if not first_messages or first_messages[0][0] not in (1, 2):
+            # Only scan streams that begin at a plaintext ClientHello/ServerHello;
+            # mid-stream encrypted handshake records are never guessed at.
+            return
+        state = self._flow_state.setdefault(flow, {})
+        for _seq, ctype, _ver, fragment in records:
+            if ctype == 0x14:
+                break  # ChangeCipherSpec: subsequent records are encrypted
+            if ctype != 0x16:
+                continue
+            for hs_type, hs_body in _iter_handshake_messages(fragment):
+                if hs_type == 1:
+                    details = _hello_details_from_body(hs_body, 1)
+                    if details is not None:
+                        self._merge(self._client_versions,
+                                    [_tls_version_label(v) for v in details["versions"]],
+                                    MAX_TLS_VERSIONS)
+                        self._merge(self._client_suites,
+                                    [_tls_suite_label(s) for s in details["suites"]],
+                                    MAX_TLS_CIPHER_SUITES)
+                        if "client_random" not in state:
+                            state["client_random"] = details["random"]
+                            state["client_versions_raw"] = details["versions"]
+                            state["client_suites_raw"] = details["suites"]
+                elif hs_type == 2:
+                    details = _hello_details_from_body(hs_body, 2)
+                    if details is not None:
+                        self._merge(self._server_versions,
+                                    [_tls_version_label(v) for v in details["versions"]],
+                                    MAX_TLS_VERSIONS)
+                        self._merge(self._server_suites,
+                                    [_tls_suite_label(s) for s in details["suites"]],
+                                    MAX_TLS_CIPHER_SUITES)
+                        if "server_random" not in state:
+                            state["server_random"] = details["random"]
+                            state["server_version"] = (details["versions"][0]
+                                                        if details["versions"] else None)
+                            state["server_cipher"] = (details["suites"][0]
+                                                       if details["suites"] else None)
+                elif hs_type == 11:
+                    version = state.get("server_version")
+                    self._store_certificate_ders(
+                        _tls_certificates_from_body(hs_body, version), None)
+
+    def scan_flow_streams(self, flows: dict) -> None:
+        """Scan reassembled TCP directions for cleartext TLS handshake records.
+
+        Complements the per-packet TLS heuristics for records that are split
+        across TCP segments or coalesced into one payload (common in real
+        server flights): ClientHello/ServerHello flow state and Certificate
+        messages are recovered in sequence order.  Certificates already parsed
+        per packet are de-duplicated by DER sha256, so their frame timestamp is
+        kept for is_expired; certificates found only here use the capture
+        reference time.  Encrypted records after ChangeCipherSpec are never
+        treated as handshake plaintext.
+        """
+        for fkey, fl in flows.items():
+            segments = fl.get("stream_segs") or []
+            if not segments:
+                continue
+            state = self._flow_state.get(fkey)
+            has_tls_start = any(len(seg) >= 6 and bytes(seg[5] or b"")[:2] == b"\x16\x03"
+                                for seg in segments)
+            if state is None and not has_tls_start:
+                continue
+            dirs: dict[tuple[str, int, str, int], list[tuple[int, bytes]]] = {}
+            for seg in segments:
+                try:
+                    src, sport, dst, dport, seq, payload = seg
+                except (TypeError, ValueError):
+                    continue
+                data = bytes(payload or b"")
+                if not data:
+                    continue
+                dirs.setdefault((str(src), int(sport), str(dst), int(dport)), []).append(
+                    (int(seq), data))
+            for items in dirs.values():
+                stats = _reassemble_direction(items)
+                data = _assemble_prefix(stats["merged"], stats["pieces"], _MAX_TLS_DECRYPT_BYTES)
+                self._scan_tls_stream(data, fkey)
+
+    def add_certificate(self, payload: bytes, flow: Any = None,
+                        ts: float | None = None) -> None:
+        """Parse a Certificate handshake message and collect parsed certificates.
+
+        TLS 1.3 layout (with certificate_request_context + per-entry
+        extensions) is used when the flow's ServerHello selected 0x0304 or,
+        with no known version, when that layout yields valid DER certificates;
+        otherwise the TLS 1.2 layout is used.  Leaf certificates are kept
+        before intermediates/roots and duplicates (same DER sha256) are
+        ignored.  Requires cryptography.x509: when it cannot be imported the
+        message is ignored and certificates stay empty (graceful degradation).
+        """
+        version = None
+        if flow is not None:
+            version = self._flow_state.get(flow, {}).get("server_version")
+        ders = _tls_certificates_from_message(payload, version)
+        if not ders:
+            return
+        self._store_certificate_ders(ders, ts)
+
+    def certificate_fields(self, reference_ts: float | None = None) -> dict[str, Any]:
+        """Certificate evidence block: certificates (<=8, leaves first), count, flag.
+
+        is_expired is evaluated at the capture timestamp of the Certificate
+        frame that carried the certificate (reproducible for historical
+        captures); when that timestamp is missing/0 the capture's last
+        timestamp is used, and only if the capture has no timestamps at all
+        does it fall back to the current UTC time.  certificate_expired is
+        True when any emitted certificate is expired at its reference time and
+        None when no certificate metadata is available.
+        """
+        selected = (self._leaf_certs + self._chain_certs)[:MAX_TLS_CERTIFICATES]
+        if not selected:
+            return {"certificates": [], "certificate_count": int(self._cert_total),
+                    "certificate_expired": None}
+        now = _dt.datetime.now(_dt.timezone.utc)
+        fallback: _dt.datetime | None = None
+        if reference_ts is not None and float(reference_ts) > 0:
+            fallback = _dt.datetime.fromtimestamp(float(reference_ts), tz=_dt.timezone.utc)
+        certs: list[dict[str, Any]] = []
+        for item in selected:
+            observed = item.get("_observed_ts")
+            if observed is not None and float(observed) > 0:
+                reference = _dt.datetime.fromtimestamp(float(observed), tz=_dt.timezone.utc)
+            elif fallback is not None:
+                reference = fallback
+            else:
+                reference = now
+            expired = reference > item["_not_after_dt"]
+            certs.append({
+                "subject": item["subject"],
+                "issuer": item["issuer"],
+                "not_before": item["not_before"],
+                "not_after": item["not_after"],
+                "serial": item["serial"],
+                "sha256": item["sha256"],
+                "san": list(item["san"]),
+                "is_expired": bool(expired),
+            })
+        return {
+            "certificates": certs,
+            "certificate_count": int(self._cert_total),
+            "certificate_expired": any(c["is_expired"] for c in certs),
+        }
+
+    def decrypt_keylog_flows(self, flows: dict, keylog: dict[str, bytes]) -> dict[str, Any]:
+        """Decrypt TLS 1.2 AES-GCM application data using user-supplied keylog entries.
+
+        Only flows whose ClientHello/ServerHello were captured, whose server
+        selected TLS 1.2 with an AES-GCM suite in TLS12_AES_GCM_SUITES, and
+        whose client_random matches keylog are attempted.  keylog maps
+        lowercase client_random hex -> 48-byte master secret (CLIENT_RANDOM
+        lines).  Nothing is guessed: unmatched or unsupported flows stay
+        encrypted and are omitted from the result.
+        """
+        decrypted_flows: list[dict[str, Any]] = []
+        all_requests: list[dict[str, Any]] = []
+        for fkey, fl in flows.items():
+            if len(decrypted_flows) >= MAX_DECRYPTED_FLOWS:
+                break
+            state = self._flow_state.get(fkey)
+            if not state:
+                continue
+            client_random = state.get("client_random") or b""
+            server_random = state.get("server_random") or b""
+            if len(client_random) != 32 or len(server_random) != 32:
+                continue
+            master = keylog.get(bytes(client_random).hex())
+            if not master or len(master) != 48:
+                continue
+            if state.get("server_version") != 0x0303:
+                continue
+            suite = state.get("server_cipher")
+            if suite not in TLS12_AES_GCM_SUITES:
+                continue
+            result = _decrypt_tls12_flow(fkey, fl, bytes(client_random),
+                                         bytes(server_random), bytes(master), int(suite))
+            if result is None:
+                continue
+            decrypted_flows.append(result)
+            for req in result.get("http_requests") or []:
+                if len(all_requests) >= MAX_DECRYPTED_HTTP_REQUESTS:
+                    break
+                entry = {"endpoints": list(result["endpoints"])}
+                entry.update(req)
+                all_requests.append(entry)
+        return {"decrypted_flows": decrypted_flows, "http_requests": all_requests,
+                "keylog_used": bool(decrypted_flows)}
 
     @property
     def client_versions(self) -> list[str]:
@@ -709,3 +981,490 @@ class TlsHandshakeMetadata:
             "server_versions": self.server_versions,
             "cipher_suites": self.cipher_suites,
         }
+
+
+# ---------------------------------------------------------------------------
+# TLS helpers: per-flow hello details, Certificate messages (x509 metadata)
+# ---------------------------------------------------------------------------
+
+def _tls_hello_details(payload: bytes, hs_type: int) -> dict[str, Any] | None:
+    """Raw per-flow ClientHello/ServerHello details (version/suite ints + random)."""
+    try:
+        parsed = _tls_handshake_body(payload)
+        if parsed is None or parsed[0] != hs_type:
+            return None
+        return _hello_details_from_body(parsed[1], hs_type)
+    except Exception:
+        return None
+
+
+def _hello_details_from_body(body: bytes, hs_type: int) -> dict[str, Any] | None:
+    """Raw hello details from a handshake message body (without record header)."""
+    if hs_type == 1:
+        fields = _parse_client_hello_body(body)
+    elif hs_type == 2:
+        fields = _parse_server_hello_body(body)
+    else:
+        return None
+    if fields is None:
+        return None
+    versions, suites = fields
+    random_bytes = body[2:34] if len(body) >= 34 else b""
+    return {"versions": list(versions), "suites": list(suites), "random": random_bytes}
+
+
+def _iter_handshake_messages(fragment: bytes) -> list[tuple[int, bytes]]:
+    """Split a (plaintext) TLS handshake record fragment into (type, body) messages."""
+    messages: list[tuple[int, bytes]] = []
+    p = 0
+    n = len(fragment)
+    while p + 4 <= n:
+        hs_type = fragment[p]
+        hs_len = (fragment[p + 1] << 16) | (fragment[p + 2] << 8) | fragment[p + 3]
+        p += 4
+        body = fragment[p:p + hs_len]
+        messages.append((hs_type, body))
+        p += hs_len
+        if p > n:
+            break
+    return messages
+
+
+def _extract_certs_tls12(body: bytes) -> list[bytes]:
+    """Extract DER certificates from a TLS 1.2 (or older) Certificate body."""
+    if len(body) < 3:
+        return []
+    p = 3
+    end = min(len(body), 3 + int.from_bytes(body[0:3], "big"))
+    certs: list[bytes] = []
+    while p + 3 <= end and len(certs) < _MAX_CERTS_PER_MESSAGE:
+        clen = int.from_bytes(body[p:p + 3], "big")
+        p += 3
+        if clen <= 0 or p + clen > end:
+            break
+        certs.append(body[p:p + clen])
+        p += clen
+    return certs
+
+
+def _extract_certs_tls13(body: bytes) -> list[bytes]:
+    """Extract DER certificates from a TLS 1.3 Certificate body.
+
+    TLS 1.3 prefixes the list with certificate_request_context and appends
+    per-entry extensions, both skipped here.
+    """
+    if len(body) < 1:
+        return []
+    ctx_len = body[0]
+    p = 1 + ctx_len
+    if p + 3 > len(body):
+        return []
+    end = min(len(body), p + 3 + int.from_bytes(body[p:p + 3], "big"))
+    p += 3
+    certs: list[bytes] = []
+    while p + 3 <= end and len(certs) < _MAX_CERTS_PER_MESSAGE:
+        clen = int.from_bytes(body[p:p + 3], "big")
+        p += 3
+        if clen <= 0 or p + clen > end:
+            break
+        certs.append(body[p:p + clen])
+        p += clen
+        if p + 2 > end:
+            break
+        ext_len = int.from_bytes(body[p:p + 2], "big")
+        p += 2 + ext_len
+    return certs
+
+
+def _looks_like_cert_list(certs: list[bytes]) -> bool:
+    return bool(certs) and all(len(der) >= 4 and der[0] == 0x30 for der in certs)
+
+
+def _tls_certificates_from_body(body: bytes, selected_version: int | None = None) -> list[bytes]:
+    """Return DER certificates from a Certificate handshake message body."""
+    try:
+        if selected_version == 0x0304:
+            certs = _extract_certs_tls13(body)
+            if not _looks_like_cert_list(certs):
+                alternate = _extract_certs_tls12(body)
+                if _looks_like_cert_list(alternate):
+                    return alternate
+            return certs
+        if selected_version is not None:
+            certs = _extract_certs_tls12(body)
+            if not _looks_like_cert_list(certs):
+                alternate = _extract_certs_tls13(body)
+                if _looks_like_cert_list(alternate):
+                    return alternate
+            return certs
+        tls13 = _extract_certs_tls13(body)
+        tls12 = _extract_certs_tls12(body)
+        ok13 = _looks_like_cert_list(tls13)
+        ok12 = _looks_like_cert_list(tls12)
+        if ok13 and not ok12:
+            return tls13
+        if ok12 and not ok13:
+            return tls12
+        if ok13 and ok12:
+            return tls13 if sum(len(c) for c in tls13) >= sum(len(c) for c in tls12) else tls12
+        return tls12 if tls12 else tls13
+    except Exception:
+        return []
+
+
+def _tls_certificates_from_message(payload: bytes, selected_version: int | None = None) -> list[bytes]:
+    """Return DER certificates carried by a TLS Certificate handshake record payload.
+
+    selected_version is the flow's ServerHello selected version (0x0304 selects
+    the TLS 1.3 layout).  When unknown, both layouts are attempted and the one
+    yielding DER-looking certificates wins.  Malformed/truncated messages yield
+    as many complete certificates as could be extracted (possibly none).
+    """
+    try:
+        parsed = _tls_handshake_body(payload)
+        if parsed is None or parsed[0] != 11:
+            return []
+        return _tls_certificates_from_body(parsed[1], selected_version)
+    except Exception:
+        return []
+
+
+def parse_tls_certificate_message(payload: bytes, selected_version: int | None = None) -> list[bytes]:
+    """Public wrapper: DER certificates from one TLS Certificate record payload."""
+    return _tls_certificates_from_message(payload, selected_version)
+
+
+def _as_utc(value: Any) -> _dt.datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=_dt.timezone.utc)
+    return value.astimezone(_dt.timezone.utc)
+
+
+def _x509_san_list(cert: Any, x509_module: Any) -> list[str]:
+    """SubjectAlternativeName values as strings (DNS/IP/email/URI/dirName/RID)."""
+    try:
+        extension = cert.extensions.get_extension_for_class(x509_module.SubjectAlternativeName)
+    except Exception:
+        return []
+    out: list[str] = []
+    for name in extension.value:
+        try:
+            if isinstance(name, x509_module.DNSName):
+                out.append(str(name.value))
+            elif isinstance(name, x509_module.IPAddress):
+                out.append(str(name.value))
+            elif isinstance(name, x509_module.RFC822Name):
+                out.append(str(name.value))
+            elif isinstance(name, x509_module.UniformResourceIdentifier):
+                out.append(str(name.value))
+            elif isinstance(name, x509_module.DirectoryName):
+                out.append(name.value.rfc4514_string())
+            elif isinstance(name, x509_module.RegisteredID):
+                out.append(name.value.dotted_string)
+            else:
+                out.append(str(name.value))
+        except Exception:
+            continue
+    return out
+
+
+def _parse_x509_certificate(der: bytes, observed_ts: float | None = None) -> dict[str, Any] | None:
+    """Parse one DER certificate with cryptography.x509 (None if unavailable/invalid)."""
+    try:
+        from cryptography import x509
+    except Exception:
+        # Graceful degradation: no certificate metadata when cryptography is absent.
+        return None
+    try:
+        cert = x509.load_der_x509_certificate(bytes(der))
+        not_before = getattr(cert, "not_valid_before_utc", None)
+        if not_before is None:
+            not_before = cert.not_valid_before
+        not_after = getattr(cert, "not_valid_after_utc", None)
+        if not_after is None:
+            not_after = cert.not_valid_after
+        not_before = _as_utc(not_before)
+        not_after = _as_utc(not_after)
+        try:
+            subject = cert.subject.rfc4514_string()
+        except Exception:
+            subject = ""
+        try:
+            issuer = cert.issuer.rfc4514_string()
+        except Exception:
+            issuer = ""
+        observed: float | None = None
+        if observed_ts is not None:
+            try:
+                value = float(observed_ts)
+                if value > 0:
+                    observed = round(value, 6)
+            except (TypeError, ValueError):
+                observed = None
+        return {
+            "subject": subject,
+            "issuer": issuer,
+            "not_before": not_before.isoformat(),
+            "not_after": not_after.isoformat(),
+            "serial": format(int(cert.serial_number), "x"),
+            "sha256": hashlib.sha256(bytes(der)).hexdigest(),
+            "san": _x509_san_list(cert, x509),
+            "_not_before_dt": not_before,
+            "_not_after_dt": not_after,
+            "_observed_ts": observed,
+        }
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Optional SSLKEYLOGFILE decryption (TLS 1.2 AES-GCM only, user-provided keys)
+# ---------------------------------------------------------------------------
+
+def load_tls_keylog(path: Any) -> dict[str, bytes]:
+    """Read SSLKEYLOGFILE CLIENT_RANDOM entries -> {client_random_hex: master_secret}.
+
+    Only CLIENT_RANDOM lines are used.  Missing/unreadable files and malformed
+    lines simply yield no entries (never raise): a missing keylog never affects
+    the rest of the evidence.
+    """
+    entries: dict[str, bytes] = {}
+    if not path:
+        return entries
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+            lines = fh.readlines()
+    except (OSError, TypeError, ValueError):
+        return entries
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 3 or parts[0].upper() != "CLIENT_RANDOM":
+            continue
+        try:
+            client_random = bytes.fromhex(parts[1])
+            master = bytes.fromhex(parts[2])
+        except ValueError:
+            continue
+        if len(client_random) != 32 or len(master) != 48:
+            continue
+        entries[client_random.hex()] = master
+    return entries
+
+
+def _p_hash(hash_name: str, secret: bytes, seed: bytes, length: int) -> bytes:
+    digestmod = hashlib.sha384 if hash_name == "sha384" else hashlib.sha256
+    out = bytearray()
+    a = seed
+    while len(out) < length:
+        a = hmac.new(secret, a, digestmod).digest()
+        out += hmac.new(secret, a + seed, digestmod).digest()
+    return bytes(out[:length])
+
+
+def tls12_prf(master_secret: bytes, label: bytes, seed: bytes, length: int,
+              hash_name: str = "sha256") -> bytes:
+    """TLS 1.2 PRF (P_hash with SHA-256 or SHA-384)."""
+    return _p_hash(hash_name, bytes(master_secret), bytes(label) + bytes(seed), int(length))
+
+
+def _iter_tls_records(data: bytes) -> list[tuple[int, int, bytes, bytes]]:
+    """Split a contiguous TLS byte stream into (seq, content_type, version, fragment).
+
+    Sequence numbers start at 0 for the first captured record of a direction
+    (the decryption caller only uses streams that begin at the handshake).
+    Malformed/short records stop parsing without raising.
+    """
+    records: list[tuple[int, int, bytes, bytes]] = []
+    p = 0
+    seq = 0
+    n = len(data)
+    while p + 5 <= n:
+        ctype = data[p]
+        version = data[p + 1:p + 3]
+        rlen = (data[p + 3] << 8) | data[p + 4]
+        if version[:1] != b"\x03" or rlen > 18432:
+            break
+        if p + 5 + rlen > n:
+            break
+        records.append((seq, ctype, version, data[p + 5:p + 5 + rlen]))
+        seq += 1
+        p += 5 + rlen
+    return records
+
+
+def _decrypt_tls12_direction(data: bytes, key: bytes, fixed_iv: bytes) -> tuple[bytes, int, int]:
+    """Decrypt TLS 1.2 AES-GCM application_data records of one direction.
+
+    Returns (plaintext, decrypted_record_count, total_record_count).  Every
+    record seen increments the sequence number; non-application records are
+    skipped.  A record that fails authentication stops that direction so a
+    wrong key/sequence never produces bogus plaintext.
+    """
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except Exception:
+        return b"", 0, 0
+    try:
+        aes = AESGCM(bytes(key))
+    except Exception:
+        return b"", 0, 0
+    out = bytearray()
+    decrypted = 0
+    total = 0
+    for seq, ctype, version, fragment in _iter_tls_records(data):
+        total += 1
+        if ctype != 0x17:
+            continue
+        if len(fragment) < 24:  # 8-byte explicit nonce + 16-byte tag
+            continue
+        explicit_nonce = fragment[:8]
+        ciphertext = fragment[8:]
+        plaintext_len = len(ciphertext) - 16
+        if plaintext_len < 0:
+            continue
+        aad = (seq.to_bytes(8, "big") + bytes([ctype]) + bytes(version)
+               + plaintext_len.to_bytes(2, "big"))
+        try:
+            plaintext = aes.decrypt(bytes(fixed_iv) + explicit_nonce, ciphertext, aad)
+        except Exception:
+            break
+        out += plaintext
+        decrypted += 1
+    return bytes(out), decrypted, total
+
+
+def _parse_http_requests_plaintext(data: bytes,
+                                  limit: int = MAX_DECRYPTED_HTTP_REQUESTS) -> list[dict[str, str]]:
+    """Extract HTTP/1.x request method/path/host from decrypted client plaintext."""
+    data = bytes(data or b"")
+    requests: list[dict[str, str]] = []
+    p = 0
+    n = len(data)
+    while p < n and len(requests) < limit:
+        while p < n and data[p] in (0x0D, 0x0A):
+            p += 1
+        if p >= n:
+            break
+        crlf_end = data.find(b"\r\n\r\n", p)
+        lf_end = data.find(b"\n\n", p)
+        if crlf_end >= 0 and (lf_end < 0 or crlf_end <= lf_end):
+            header_end, header_sep = crlf_end, 4
+        elif lf_end >= 0:
+            header_end, header_sep = lf_end, 2
+        else:
+            break
+        head = data[p:header_end]
+        lines = head.replace(b"\r\n", b"\n").split(b"\n")
+        parts = lines[0].strip().split(b" ")
+        if len(parts) < 3 or parts[0] not in HTTP_REQUEST_METHODS or b"HTTP/" not in parts[2]:
+            break
+        method = parts[0].decode("ascii", "replace")
+        path = safe_preview(parts[1], 300)
+        host = ""
+        content_length = 0
+        for line in lines[1:]:
+            if b":" not in line:
+                continue
+            key, _, value = line.partition(b":")
+            name = key.strip().lower()
+            if name == b"host" and not host:
+                host = safe_preview(value.strip(), 200)
+            elif name == b"content-length":
+                try:
+                    content_length = max(0, int(value.strip()))
+                except ValueError:
+                    content_length = 0
+        requests.append({"method": method, "path": path, "host": host})
+        body_start = header_end + header_sep
+        p = body_start + content_length
+    return requests
+
+
+def _first_handshake_details(data: bytes, hs_type: int) -> dict[str, Any] | None:
+    """Details of the first handshake message in a contiguous TLS stream."""
+    if len(data) < 5 or data[0] != 0x16:
+        return None
+    rlen = (data[3] << 8) | data[4]
+    if rlen <= 0 or 5 + rlen > len(data):
+        return None
+    return _tls_hello_details(data[:5 + rlen], hs_type)
+
+
+def _decrypt_tls12_flow(fkey: Any, fl: dict, client_random: bytes, server_random: bytes,
+                        master: bytes, suite: int) -> dict[str, Any] | None:
+    """Decrypt one flow's TLS 1.2 AES-GCM application data; None if nothing decrypted."""
+    spec = TLS12_AES_GCM_SUITES.get(int(suite))
+    if spec is None:
+        return None
+    key_len, hash_name = spec
+    key_block = tls12_prf(master, b"key expansion", server_random + client_random,
+                          2 * key_len + 8, hash_name)
+    client_key = key_block[:key_len]
+    server_key = key_block[key_len:2 * key_len]
+    client_iv = key_block[2 * key_len:2 * key_len + 4]
+    server_iv = key_block[2 * key_len + 4:2 * key_len + 8]
+    dirs: dict[tuple[str, int, str, int], list[tuple[int, bytes]]] = {}
+    for seg in fl.get("stream_segs") or []:
+        try:
+            src, sport, dst, dport, seq, payload = seg
+        except (TypeError, ValueError):
+            continue
+        data = bytes(payload or b"")
+        if not data:
+            continue
+        key = (str(src), int(sport), str(dst), int(dport))
+        dirs.setdefault(key, []).append((int(seq), data))
+    if not dirs:
+        return None
+    assembled: dict[tuple[str, int, str, int], bytes] = {}
+    for key, items in dirs.items():
+        stats = _reassemble_direction(items)
+        assembled[key] = _assemble_prefix(stats["merged"], stats["pieces"], _MAX_TLS_DECRYPT_BYTES)
+
+    client_direction: tuple[str, int, str, int] | None = None
+    for key, data in assembled.items():
+        details = _first_handshake_details(data, 1)
+        if details is not None and details.get("random") == client_random:
+            client_direction = key
+            break
+    if client_direction is None:
+        client_ep = fl.get("client")
+        if client_ep:
+            for key in assembled:
+                if f"{key[0]}:{key[1]}" == client_ep:
+                    client_direction = key
+                    break
+    if client_direction is None:
+        return None
+
+    client_plain, client_decrypted, _ = _decrypt_tls12_direction(
+        assembled.get(client_direction, b""), client_key, client_iv)
+    server_plain = bytearray()
+    server_decrypted = 0
+    for key, data in assembled.items():
+        if key == client_direction:
+            continue
+        plain, count, _ = _decrypt_tls12_direction(data, server_key, server_iv)
+        if count:
+            server_plain += plain
+            server_decrypted += count
+    records = client_decrypted + server_decrypted
+    if records <= 0:
+        return None
+    client_plain_bytes = bytes(client_plain)
+    server_plain_bytes = bytes(server_plain)
+    requests = _parse_http_requests_plaintext(client_plain_bytes)
+    preview_source = client_plain_bytes if client_plain_bytes else server_plain_bytes
+    return {
+        "endpoints": [str(e) for e in fkey],
+        "cipher_suite": _tls_suite_label(suite),
+        "client_random": bytes(client_random).hex(),
+        "decrypted_records": int(records),
+        "decrypted_bytes": len(client_plain_bytes) + len(server_plain_bytes),
+        "http_requests": requests,
+        "plaintext_preview": safe_preview(preview_source, PREVIEW_CHARS),
+        "decrypted_by": TLS_KEYLOG_SOURCE,
+    }

@@ -57,7 +57,7 @@ class SettingsMixin:
         self.btn_check_update = _btn(upd_row, "检查更新…", self._check_update, kind="info")
         self.btn_check_update.pack(side="left")
         tk.Label(upd_row, text=(f"当前版本 {__version__}。检查 GitHub Releases 是否有新版本；"
-                                 "下载后需手动运行安装器/替换文件，不会自动安装。"),
+                                 "可选择下载并运行安装程序（先 SHA-256 校验），不会静默自动更新。"),
                  font=FONT, bg=CARD, fg=MUTED).pack(side="left", padx=(12, 0))
 
         # ---- action code table (editable) ----
@@ -112,7 +112,7 @@ class SettingsMixin:
         self._load_probe_fields()
 
     def _check_update(self):
-        """Check GitHub Releases for a newer version (read-only; never installs)."""
+        """Check GitHub Releases; optionally download + verify + launch the Setup installer."""
         from ..update import check_update
 
         def work():
@@ -121,19 +121,44 @@ class SettingsMixin:
         def done(info):
             if not isinstance(info, dict):
                 return
-            if info.get("update_available"):
-                rel = info.get("release") or {}
-                url = str(rel.get("html_url") or "")
-                msg = (f"发现新版本 {info.get('latest')}（当前 {info.get('current')}）。\n"
-                       f"{url}\n\n是否用浏览器打开 Release 下载页？")
-                if messagebox.askyesno("检查更新", msg, parent=self.root):
-                    try:
-                        if url:
-                            webbrowser.open(url)
-                    except Exception:  # noqa: BLE001
-                        pass
-            else:
-                messagebox.showinfo("检查更新", f"当前已是最新版本（{info.get('current')}）。", parent=self.root)
+            current = info.get("current")
+            if not info.get("update_available"):
+                messagebox.showinfo("检查更新", f"当前已是最新版本（{current}）。", parent=self.root)
+                return
+            rel = info.get("release") or {}
+            url = str(rel.get("html_url") or "")
+            answer = messagebox.askyesnocancel(
+                "检查更新",
+                f"发现新版本 {info.get('latest')}（当前 {current}）。\n\n"
+                "是：下载并运行安装程序（会先用 SHA-256 校验）\n"
+                "否：用浏览器打开 Release 下载页\n"
+                "取消：暂不更新\n\n" + url,
+                parent=self.root,
+            )
+            if answer is None:
+                return
+            if not answer:
+                try:
+                    if url:
+                        webbrowser.open(url)
+                except Exception:  # noqa: BLE001
+                    pass
+                return
+            from ..update import launch_installer, prepare_installer
+
+            def download():
+                return prepare_installer(info)
+
+            def ready(art):
+                pid = launch_installer(art.get("path"))
+                messagebox.showinfo(
+                    "检查更新",
+                    f"安装器已启动（PID {pid}）。\nSHA256: {art.get('sha256')}\n\n"
+                    "请按安装器提示完成升级；完成后重新启动 NetOps。",
+                    parent=self.root,
+                )
+
+            self._run_bg("下载更新", download, ready)
 
         self._run_bg("检查更新", work, done)
 
