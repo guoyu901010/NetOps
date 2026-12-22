@@ -543,6 +543,7 @@ class RequirementsDevTests(unittest.TestCase):
         self.assertTrue(pins.get("pywin32", "").isdigit(), pins.get("pywin32"))
         self.assertEqual(pins.get("ruff"), "0.17.5")
         self.assertEqual(pins.get("mypy"), "1.20.2")
+        self.assertEqual(pins.get("cryptography"), "50.0.2")
         self.assertNotIn("pillow", pins, "Pillow is not needed by the headless unit suite")
 
     def test_requirements_dev_comments_explain_versions_and_optional_packaging(self):

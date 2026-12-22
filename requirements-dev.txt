@@ -9,6 +9,8 @@
 # - PyYAML: parses .github/workflows/ci.yml in netops/tests/test_engineering_assets.py.
 # - ruff: lint gate (`python -m ruff check .`; config in pyproject.toml).
 # - mypy: type-check gate (`python -m mypy`; stable module subset in pyproject.toml).
+# - cryptography: AES-CFB privacy for SNMPv3/USM (`netops/collect/snmp_v3.py`) and its tests;
+#   also a transitive dependency collected by PyInstaller in the build (same pin in requirements-build.txt).
 #
 # Optional packaging tools are intentionally NOT required for unit CI:
 # see requirements-build.txt for PyInstaller/Pillow pins used by build_dist.ps1.
@@ -20,3 +22,4 @@ pywin32==312
 PyYAML==6.0.5
 ruff==0.17.5
 mypy==1.20.2
+cryptography==50.0.2
