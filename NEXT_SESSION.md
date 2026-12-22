@@ -5,7 +5,7 @@
 
 ## 1. 一句话状态
 
-- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。`main` 在写此页时为 **`3e4f6e5`**（v0.2.0 发布 commit `fcc7979` + Dependabot PR #5 squash `3e4f6e5`）；写此页后会再提交只含交接文档的 commit，最新 SHA 以 `git log -1` 为准。工作树干净。
+- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。`main` 在写此页时为 **`3e4f6e5`**（v0.2.0 发布 commit `fcc7979` + Dependabot PR #5 squash `3e4f6e5`）；写此页后已提交只含交接文档的 commit `9ed94ce`（CI run [50942879815](https://github.com/guoyu901010/NetOps/actions/runs/50942879815) success）；之后若再改文档，最新 SHA 以 `git log -1` 为准。
 - **v0.2.0 已发布为 GitHub pre-release**（2026-12-22 09:03 +08；release id `492086417`）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.2.0>；tag `v0.2.0`（annotated，tag object `db0bc36`）→ commit `fcc7979`。**自签 dev cert（CN=NetOps Local Code Signing，本机 Valid），内部评估用，非公开受信。**
 - 发布资产（API digest 与本地一致）：
   - `NetOps-v0.2.0-win64.zip` **33,766,844 B** / SHA256 `569c4bd32020bee2c5d2018b4fe6aa9c7c0732297969c79c6db5e5ac24b4d155`；zip 1407 entries
@@ -13,7 +13,7 @@
   - `SHA256SUMS.txt` 175 B；`LICENSE` 1,063 B
   - zip 解压 `NetOps.exe --selftest` → 8/8 ok；`NetOpsCLI.exe --version` → `netops 0.2.0`；`NetOps.exe` 8,585,888 B / `NetOpsCLI.exe` 8,359,184 B；FileVersion 0.2.0.0；三 exe Authenticode Valid。
 - **LICENSE 版权人已改为 `© 2026 NetOps`**（原 guoyu901010；GitHub owner/URL 不变；README/netops README/使用说明/SIGNPATH 同步）。
-- 测试：**855 tests / 35 files**；本地全量 OK（0 skip，含安装器产物测试）、覆盖率 80.49%。托管 CI 最新：main `3e4f6e5` → [50941917558](https://github.com/guoyu901010/NetOps/actions/runs/50941917558) **success**；tag `v0.2.0` → [50940367195](https://github.com/guoyu901010/NetOps/actions/runs/50940367195) **success**；发布 commit `fcc7979` main → [50939861762](https://github.com/guoyu901010/NetOps/actions/runs/50939861762) **success**。
+- 测试：**855 tests / 35 files**；本地全量 OK（0 skip，含安装器产物测试）、覆盖率 80.49%。托管 CI：main `9ed94ce`（文档）→ [50942879815](https://github.com/guoyu901010/NetOps/actions/runs/50942879815) **success**；main `3e4f6e5`（PR #5 合并后）→ [50941917558](https://github.com/guoyu901010/NetOps/actions/runs/50941917558) **success**；tag `v0.2.0` → [50940367195](https://github.com/guoyu901010/NetOps/actions/runs/50940367195) **success**；发布 commit `fcc7979` main → [50939861762](https://github.com/guoyu901010/NetOps/actions/runs/50939861762) **success**。
 - **Dependabot PR #5 已合并**：coverage 7.18.0 / PyYAML 6.0.5 / bcrypt 5.1.0 / zstandard 0.26.0；PR CI [50941274824](https://github.com/guoyu901010/NetOps/actions/runs/50941274824) success → squash merge `3e4f6e5` → main CI success；`test_engineering_assets` 的 PyYAML 断言已改成接受任意 6.x patch pin。dependabot 分支已删。
 - **SignPath 申请：尚未提交；用户 2026-12-22 决定暂缓。真机联调：未做 / 未安排。**
 - 旧的 0.2.0 候选哈希 `5a11bb40…` / `3e192908…` 已被上面新哈希取代（因为 LICENSE / 使用说明内容变了）。

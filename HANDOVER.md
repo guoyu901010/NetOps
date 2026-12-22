@@ -745,5 +745,5 @@ NetOps/
 - Dependabot 仍提示 43 个 vulnerability alerts（5 critical / 24 high / 14 moderate）；本轮未逐项核对/处理。
 
 ### 24.6 文档最终提交
-- 本文档与 `NEXT_SESSION.md` 的更新提交在 `3e4f6e5` 之后（只含文档），最新 main SHA 以 `git log -1` 为准；提交后 main CI 见 GitHub Actions。
+- 本文档与 `NEXT_SESSION.md` 的更新提交为 `9ed94ce`（只含文档，2026-12-22 09:15 +08）→ run [50942879815](https://github.com/guoyu901010/NetOps/actions/runs/50942879815) **success**（两 job）。之后若再改文档，最新 main SHA 以 `git log -1` 为准。
 
