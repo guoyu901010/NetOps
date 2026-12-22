@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 import queue
 import threading
 from pathlib import Path
@@ -53,6 +54,14 @@ class DeviceMixin:
         self.online_cancel_btn = _btn(r3, "取消", self._cancel_online_batch, kind="ghost")
         self.online_cancel_btn.configure(state="disabled")
         self.online_cancel_btn.pack(side="left", padx=(6, 0))
+        r3b = tk.Frame(box, bg=CARD)
+        r3b.pack(fill="x", padx=16, pady=(0, 8))
+        tk.Label(r3b, text="整批硬超时（秒）：", font=FONT, bg=CARD, fg=MUTED).pack(side="left")
+        self.var_online_hard_timeout = tk.StringVar(value="")
+        self.online_hard_timeout_entry = _entry(r3b, self.var_online_hard_timeout, width=7)
+        self.online_hard_timeout_entry.pack(side="left", padx=(4, 12))
+        tk.Label(r3b, text="整批采集的总时长上限（秒，可填小数）；留空或 0 表示不限",
+                 font=("Microsoft YaHei UI", 9), bg=CARD, fg=MUTED).pack(side="left")
         r4 = tk.Frame(box, bg=CARD)
         r4.pack(fill="x", padx=16, pady=(0, 14))
         tk.Label(r4, text="并发：", font=FONT, bg=CARD, fg=MUTED).pack(side="left")
@@ -383,12 +392,34 @@ class DeviceMixin:
             value = 4
         return max(1, min(16, value))
 
+    def _online_hard_timeout_value(self) -> float | None:
+        """Parse the batch hard-timeout input: blank/0 -> None, positive seconds -> float.
+
+        Raises ``ValueError`` with a user-facing message for negative, non-numeric
+        or non-finite input so the caller can report it and not start a batch.
+        """
+        try:
+            raw = str(self.var_online_hard_timeout.get()).strip()
+        except (AttributeError, tk.TclError):
+            raw = ""
+        if not raw:
+            return None
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = float("nan")
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(
+                f"整批硬超时（秒）无效（当前：{raw}）：请填写大于 0 的秒数，留空或 0 表示不限。")
+        return None if value == 0 else float(value)
+
     def _set_online_controls(self, running: bool) -> None:
-        """Enable/disable the online-batch buttons and workers spinbox."""
+        """Enable/disable the online-batch buttons, workers spinbox and timeout input."""
         try:
             self.online_btn.configure(state="disabled" if running else "normal")
             self.online_cancel_btn.configure(state="normal" if running else "disabled")
             self.online_workers_spin.configure(state="disabled" if running else "normal")
+            self.online_hard_timeout_entry.configure(state="disabled" if running else "normal")
         except tk.TclError:
             pass
 
@@ -442,6 +473,13 @@ class DeviceMixin:
         cancel event so ``analyze_inventory`` returns promptly with the remaining
         devices marked cancelled.
         """
+        try:
+            hard_timeout_s = self._online_hard_timeout_value()
+        except ValueError as exc:
+            msg = str(exc)
+            self.last_error = (msg, "")
+            messagebox.showinfo("提示", msg, parent=self.root)
+            return
         inv = self._inventory_path()
         if not inv.exists():
             messagebox.showinfo(
@@ -484,8 +522,8 @@ class DeviceMixin:
                 from ..collect.online_batch import analyze_inventory
             except Exception as exc:  # noqa: BLE001
                 raise RuntimeError(f"在线批量采集功能暂不可用（缺少 netops.collect.online_batch）：{exc}") from exc
-            return analyze_inventory(cfg, workers=workers, cancel_event=cancel_event,
-                                     progress_cb=on_progress)
+            return analyze_inventory(cfg, workers=workers, hard_timeout_s=hard_timeout_s,
+                                     cancel_event=cancel_event, progress_cb=on_progress)
 
         def cleanup():
             self._online_batch_active = False

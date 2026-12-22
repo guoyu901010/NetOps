@@ -96,6 +96,7 @@ class GuiHeadlessTests(unittest.TestCase):
         app._dev_batch_items = []
         # online-batch controls/state must not leak between tests
         app.var_online_workers.set("4")
+        app.var_online_hard_timeout.set("")
         app._online_batch_active = False
         app._online_cancel_event = None
         try:
@@ -106,6 +107,7 @@ class GuiHeadlessTests(unittest.TestCase):
         app.online_btn.configure(state="normal")
         app.online_cancel_btn.configure(state="disabled")
         app.online_workers_spin.configure(state="normal")
+        app.online_hard_timeout_entry.configure(state="normal")
         app.online_progress_lbl.configure(text="已处理 0/0")
         app.online_progressbar.configure(maximum=1, value=0)
         app._pcap_convs = []
@@ -129,6 +131,10 @@ class GuiHeadlessTests(unittest.TestCase):
         app.var_dev_intent.set("")
         app.var_pcap_file.set("")
         app.var_pcap_target.set("")
+        pcap_base = self._base_cfg.get("pcap") or {}
+        app.var_pcap_dns_slow_ms.set(str(pcap_base.get("dns_slow_ms", 500)))
+        app.var_pcap_tcp_slow_ms.set(str(pcap_base.get("tcp_slow_ms", 1000)))
+        app.var_pcap_raw_auto_min_bytes.set(str(pcap_base.get("raw_auto_min_bytes", 524288)))
         app.stop_capture_btn.configure(state="disabled")
         app._auto_ready = True
         app._schedule_auto_check()
@@ -710,11 +716,18 @@ class GuiHeadlessTests(unittest.TestCase):
         self.assertEqual(str(self.app.online_btn.cget("state")), "normal")
         self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "disabled")
         self.assertEqual(str(self.app.online_workers_spin.cget("state")), "normal")
+        self.assertEqual(str(self.app.online_hard_timeout_entry.cget("state")), "normal")
         self.assertEqual(self.app.dev_batch_tree.get_children(), ("0", "1", "2"))
+        self.assertEqual(self.app.dev_batch_tree.item("0", "values")[3], "正常")
+        self.assertEqual(self.app.dev_batch_tree.item("1", "values")[3], "已取消")
+        self.assertEqual(self.app.dev_batch_tree.item("1", "tags"), ("warn",))
+        self.assertEqual(self.app.dev_batch_tree.item("2", "tags"), ("warn",))
         self.app.dev_batch_tree.selection_set("1")
         self.root.update()
         self.app._on_dev_batch_select()
-        self.assertIn("采集失败", self.app.dev_card.lbl_title.cget("text"))
+        self.assertIn("已取消", self.app.dev_card.lbl_title.cget("text"))
+        self.assertNotIn("分析失败", self.app.dev_card.lbl_title.cget("text"))
+        self.assertIn("采集未完成", self.app.dev_batch_detail.cget("text"))
 
     def test_device_online_batch_cancel_without_active_run_is_noop(self):
         self.app._online_cancel_event = None
@@ -723,6 +736,166 @@ class GuiHeadlessTests(unittest.TestCase):
         self.root.update()
         self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "disabled")
         self.assertEqual(self.app.online_progress_lbl.cget("text"), "已处理 0/0")
+
+    def test_device_online_hard_timeout_input_validation_and_forwarding(self):
+        inv = self.tmpdir / "inventory.json"
+        inv.write_text(json.dumps({"devices": [{"name": "SW-A", "host": "192.0.2.1"}]}),
+                       encoding="utf-8")
+        self.app.cfg["paths"]["inventory"] = str(inv)
+        self.app.show_page("device")
+        self.root.update()
+        page = self.app._pages["device"]
+        self.assertTrue(self._find_widgets_by_text(page, "整批硬超时（秒）："))
+        self.assertEqual(self.app.var_online_hard_timeout.get(), "")
+        self.assertIsNone(self.app._online_hard_timeout_value())
+        self.assertEqual(str(self.app.online_hard_timeout_entry.cget("state")), "normal")
+        for raw, expected in (("", None), ("0", None), (" 0 ", None), ("0.0", None),
+                              ("5", 5.0), ("0.5", 0.5), ("12.5", 12.5), (" 7 ", 7.0)):
+            with self.subTest(raw=raw):
+                self.app.var_online_hard_timeout.set(raw)
+                self.assertEqual(self.app._online_hard_timeout_value(), expected)
+        for raw in ("-1", "-0.5", "abc", "5s", "nan", "inf", "-inf"):
+            with self.subTest(raw=raw):
+                self.app.var_online_hard_timeout.set(raw)
+                with self.assertRaises(ValueError) as cm:
+                    self.app._online_hard_timeout_value()
+                self.assertIn("硬超时", str(cm.exception))
+        # invalid input is reported and never starts a batch
+        for raw in ("-1", "abc", "nan"):
+            with self.subTest(raw=raw):
+                self.app.var_online_hard_timeout.set(raw)
+                self.app.last_error = None
+                with mock.patch("netops.collect.online_batch.analyze_inventory") as analyze, \
+                        mock.patch("netops.gui.app.messagebox.showinfo") as info, \
+                        mock.patch.object(self.app, "_run_bg") as run_bg:
+                    self.app._run_online_batch()
+                    self.root.update()
+                analyze.assert_not_called()
+                run_bg.assert_not_called()
+                info.assert_called_once()
+                self.assertEqual(info.call_args[0][0], "提示")
+                self.assertIn("硬超时", info.call_args[0][1])
+                self.assertFalse(self.app._busy)
+                self.assertFalse(self.app._online_batch_active)
+                self.assertIn("硬超时", self.app.last_error[0])
+        # blank -> hard_timeout_s=None; decimal -> float forwarded; input disabled while running
+        res = {"schema": "netops.online-batch.v1",
+               "summary": {"total": 1, "ok": 1, "failed": 0, "healthy": 1,
+                           "faults": 0, "by_diagnosis": {"正常": 1}},
+               "items": []}
+        seen = {}
+        started = threading.Event()
+        release = threading.Event()
+
+        def fake_analyze(cfg, inventory_path=None, *, workers=4, timeout_s=None, **kw):
+            seen["cfg"] = cfg
+            seen["workers"] = workers
+            seen["kw"] = dict(kw)
+            started.set()
+            release.wait(15)
+            return res
+
+        try:
+            with mock.patch("netops.collect.online_batch.analyze_inventory", side_effect=fake_analyze), \
+                    mock.patch("netops.gui.app.messagebox.showinfo"), \
+                    mock.patch("netops.gui.app.messagebox.showerror"):
+                self.app.var_online_hard_timeout.set("")
+                self.app._run_online_batch()
+                self.assertTrue(started.wait(5))
+                self.assertEqual(str(self.app.online_hard_timeout_entry.cget("state")), "disabled")
+                self.assertEqual(str(self.app.online_workers_spin.cget("state")), "disabled")
+                self.assertEqual(str(self.app.online_btn.cget("state")), "disabled")
+                self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "normal")
+                release.set()
+                self._pump(15.0)
+                self.assertFalse(self.app._busy)
+                self.assertIs(seen.get("cfg"), self.app.cfg)
+                self.assertEqual(seen.get("workers"), 4)
+                self.assertIn("hard_timeout_s", seen.get("kw", {}))
+                self.assertIsNone(seen["kw"].get("hard_timeout_s"))
+                self.assertIn("cancel_event", seen["kw"])
+                self.assertTrue(callable(seen["kw"].get("progress_cb")))
+                self.assertEqual(str(self.app.online_hard_timeout_entry.cget("state")), "normal")
+                self.assertEqual(str(self.app.online_workers_spin.cget("state")), "normal")
+                self.assertEqual(str(self.app.online_btn.cget("state")), "normal")
+                self.assertEqual(str(self.app.online_cancel_btn.cget("state")), "disabled")
+                # decimal seconds -> float passed through
+                started.clear()
+                release.clear()
+                seen.clear()
+                self.app.var_online_hard_timeout.set("2.5")
+                self.app._run_online_batch()
+                self.assertTrue(started.wait(5))
+                self.assertEqual(str(self.app.online_hard_timeout_entry.cget("state")), "disabled")
+                release.set()
+                self._pump(15.0)
+                self.assertFalse(self.app._busy)
+                self.assertEqual(seen["kw"].get("hard_timeout_s"), 2.5)
+                self.assertEqual(str(self.app.online_hard_timeout_entry.cget("state")), "normal")
+                self.assertEqual(self.app.var_online_hard_timeout.get(), "2.5")
+        finally:
+            release.set()
+
+    def test_device_online_batch_hard_timeout_marks_timed_out_rows(self):
+        inv = self.tmpdir / "inventory.json"
+        inv.write_text(json.dumps({"devices": [
+            {"name": "SW-A", "host": "192.0.2.1", "user": "ro"},
+            {"name": "SW-B", "host": "192.0.2.2", "user": "ro"},
+        ]}), encoding="utf-8")
+        self.app.cfg["paths"]["inventory"] = str(inv)
+        self.app.var_online_workers.set("1")
+        self.app.var_online_hard_timeout.set("0.5")
+        ok_ev = json.loads((FIX / "device_healthy.json").read_text(encoding="utf-8"))
+        started = threading.Event()
+        release = threading.Event()
+
+        def fake_collect(dev, cfg):
+            if dev["name"] == "SW-B":
+                started.set()
+                release.wait(30)
+            return json.loads(json.dumps(ok_ev))
+
+        self.app.show_page("device")
+        self.root.update()
+        t0 = time.monotonic()
+        try:
+            with mock.patch("netops.collect.online_batch.collect_online", side_effect=fake_collect), \
+                    mock.patch("netops.gui.app.messagebox.showinfo"), \
+                    mock.patch("netops.gui.app.messagebox.showerror"):
+                self.app._run_online_batch()
+                self._pump(12.0)
+        finally:
+            release.set()
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 8.0, "整批硬超时不应等待卡住的采集线程")
+        self.assertFalse(self.app._busy)
+        self.assertFalse(self.app._online_batch_active)
+        items = self.app._dev_batch_items
+        self.assertEqual([it["name"] for it in items], ["SW-A", "SW-B"])
+        self.assertEqual([it["ok"] for it in items], [True, False])
+        self.assertEqual([bool(it.get("timed_out")) for it in items], [False, True])
+        self.assertEqual([bool(it.get("cancelled")) for it in items], [False, False])
+        self.assertEqual(self.app.dev_batch_tree.item("0", "values")[3], "正常")
+        self.assertEqual(self.app.dev_batch_tree.item("1", "values")[3], "硬超时")
+        self.assertEqual(self.app.dev_batch_tree.item("1", "tags"), ("warn",))
+        info = self.app.dev_batch_info.cget("text")
+        for part in ("共 2 台", "成功 1", "失败 1", "硬超时 1 台"):
+            self.assertIn(part, info)
+        progress_text = str(self.app.online_progress_lbl.cget("text"))
+        self.assertIn("已处理 2/2", progress_text)
+        self.assertIn("硬超时 1", progress_text)
+        self.app.dev_batch_tree.selection_set("1")
+        self.root.update()
+        self.app._on_dev_batch_select()
+        title = self.app.dev_card.lbl_title.cget("text")
+        self.assertIn("硬超时", title)
+        self.assertNotIn("分析失败", title)
+        detail = self.app.dev_batch_detail.cget("text")
+        self.assertIn("采集未完成", detail)
+        self.assertIn("硬超时", detail)
+        self.assertIn("BatchTimeoutError", detail)
+        self.assertNotIn("分析失败", detail)
+        self.assertEqual(str(self.app.online_hard_timeout_entry.cget("state")), "normal")
 
     # ---------------- compliance (device page + batch summary) ----------------
     def _find_widgets_by_text(self, widget, text):
@@ -962,6 +1135,74 @@ class GuiHeadlessTests(unittest.TestCase):
         self.assertIn("分析失败：boom", err)
         self.assertIn("合规检查：未发现明显合规风险。", err)
         self.assertEqual(presenters.batch_item_summary_text("not-a-dict"), "")
+
+    def test_batch_cancelled_and_timed_out_row_states(self):
+        from netops.gui import presenters
+
+        cancelled = {
+            "file": "C:/inventory/SW-C", "device": "SW-C", "vendor_label": "华为 VRP", "ok": False,
+            "error": "BatchCancelledError: 用户已取消，设备未完成采集",
+            "diagnosis": "采集失败", "confidence": "", "action": None, "advice": [],
+            "summary": "采集失败：BatchCancelledError: 用户已取消，设备未完成采集",
+            "problems": [{"severity": "error", "item": "采集失败",
+                          "detail": "BatchCancelledError: 用户已取消，设备未完成采集"}],
+            "compliance": [], "overview": {}, "decision": None, "evidence": None,
+            "cancelled": True,
+        }
+        timed_out = dict(
+            cancelled, file="C:/inventory/SW-T", device="SW-T", cancelled=False, timed_out=True,
+            error="BatchTimeoutError: 批次硬超时（0.5 秒），设备未在时限内完成采集",
+            summary="采集失败：BatchTimeoutError: 批次硬超时（0.5 秒），设备未在时限内完成采集")
+        failed = {"file": "C:/inventory/SW-E", "device": "SW-E", "vendor_label": "通用设备",
+                  "error": "TimeoutError: SSH 连接超时", "diagnosis": "采集失败",
+                  "summary": "采集失败：TimeoutError: SSH 连接超时", "problems": [],
+                  "compliance": [], "decision": None}
+        # 4th column: cancelled / timed_out precede the error -> 分析失败 fallback
+        self.assertEqual(presenters.batch_row_values(cancelled)[3], "已取消")
+        self.assertEqual(presenters.batch_row_values(timed_out)[3], "硬超时")
+        self.assertEqual(presenters.batch_row_values(failed)[3], "分析失败")
+        self.assertEqual(presenters.batch_row_values(cancelled)[:3], ("SW-C", "SW-C", "华为 VRP"))
+        # row tags: warn for cancelled/timed_out, bad for ordinary errors
+        self.assertEqual(presenters.batch_row_tag(cancelled), "warn")
+        self.assertEqual(presenters.batch_row_tag(timed_out), "warn")
+        self.assertEqual(presenters.batch_row_tag(failed), "bad")
+        # decision card: diagnosis is the state, the error stays as evidence
+        dec_c = presenters.batch_item_decision(cancelled)
+        self.assertEqual(dec_c["diagnosis"], "已取消")
+        self.assertTrue(any("BatchCancelledError" in str(e) for e in dec_c["evidence"]))
+        self.assertTrue(any("采集未完成" in str(e) for e in dec_c["evidence"]))
+        dec_t = presenters.batch_item_decision(timed_out)
+        self.assertEqual(dec_t["diagnosis"], "硬超时")
+        self.assertTrue(any("BatchTimeoutError" in str(e) for e in dec_t["evidence"]))
+        dec_f = presenters.batch_item_decision(failed)
+        self.assertEqual(dec_f["diagnosis"], "采集失败")
+        self.assertIn("分析失败：TimeoutError: SSH 连接超时", dec_f["evidence"])
+        # the state still wins when an old decision dict is attached (without mutating it)
+        with_decision = dict(cancelled, decision={"diagnosis": "采集失败", "confidence": "",
+                                                  "evidence": ["old"], "advice": []})
+        dec_cd = presenters.batch_item_decision(with_decision)
+        self.assertEqual(dec_cd["diagnosis"], "已取消")
+        self.assertEqual(dec_cd["evidence"][0], dec_c["evidence"][0])
+        self.assertEqual(with_decision["decision"]["diagnosis"], "采集失败")
+        # summary text: "采集未完成：..." instead of a misleading 分析失败 / clean compliance
+        text_c = presenters.batch_item_summary_text(cancelled)
+        self.assertIn("采集未完成", text_c)
+        self.assertIn("已取消", text_c)
+        self.assertIn("BatchCancelledError", text_c)
+        self.assertNotIn("分析失败", text_c)
+        self.assertNotIn("合规检查", text_c)
+        text_t = presenters.batch_item_summary_text(timed_out)
+        self.assertIn("采集未完成", text_t)
+        self.assertIn("硬超时", text_t)
+        self.assertIn("BatchTimeoutError", text_t)
+        self.assertNotIn("分析失败", text_t)
+        self.assertEqual(presenters.batch_item_summary_text({"error": "x", "cancelled": True}),
+                         "采集未完成：已取消（x）")
+        self.assertEqual(presenters.batch_item_summary_text({"error": "y", "timed_out": True}),
+                         "采集未完成：硬超时（y）")
+        # ordinary error items keep the legacy wording
+        self.assertIn("分析失败：TimeoutError: SSH 连接超时",
+                      presenters.batch_item_summary_text(failed))
 
     # ---------------- history page ----------------
     def test_history_status_detail_note_and_export(self):
@@ -1413,6 +1654,188 @@ class GuiHeadlessTests(unittest.TestCase):
         self.assertIsNone(self.app._capture_stop)
         self.assertIn("过滤条件", self.app.last_error[0])
         self.app.var_bpf.set("")
+
+    def test_pcap_threshold_inputs_defaults_and_validation(self):
+        self.app.show_page("pcap")
+        self.root.update()
+        pcap_cfg = self._base_cfg.get("pcap") or {}
+        self.assertEqual(self.app.var_pcap_dns_slow_ms.get(), str(pcap_cfg.get("dns_slow_ms", 500)))
+        self.assertEqual(self.app.var_pcap_tcp_slow_ms.get(), str(pcap_cfg.get("tcp_slow_ms", 1000)))
+        self.assertEqual(self.app.var_pcap_raw_auto_min_bytes.get(),
+                         str(pcap_cfg.get("raw_auto_min_bytes", 524288)))
+        page = self.app._pages["pcap"]
+        for text in ("DNS 慢查询阈值(ms)：", "TCP 建连慢阈值(ms)：", "raw 快速路径最小字节："):
+            self.assertTrue(self._find_widgets_by_text(page, text), f"missing label {text}")
+
+        def collect(w):
+            out = [w]
+            for child in w.winfo_children():
+                out.extend(collect(child))
+            return out
+
+        entries = {str(w.cget("textvariable")) for w in collect(page) if w.winfo_class() == "Entry"}
+        for var in (self.app.var_pcap_dns_slow_ms, self.app.var_pcap_tcp_slow_ms,
+                    self.app.var_pcap_raw_auto_min_bytes):
+            self.assertIn(str(var), entries)
+        # all three inputs are read as analyze_pcap keyword arguments
+        self.app.var_pcap_dns_slow_ms.set("250")
+        self.app.var_pcap_tcp_slow_ms.set("750.5")
+        self.app.var_pcap_raw_auto_min_bytes.set("1024")
+        self.assertEqual(self.app._pcap_threshold_options(),
+                         {"dns_slow_ms": 250, "tcp_slow_ms": 750.5, "raw_auto_min_bytes": 1024})
+        # integer-valued floats are normalised/accepted for the byte threshold
+        self.app.var_pcap_dns_slow_ms.set("300.0")
+        self.app.var_pcap_raw_auto_min_bytes.set("2048.0")
+        self.assertEqual(self.app._pcap_threshold_options(),
+                         {"dns_slow_ms": 300.0, "tcp_slow_ms": 750.5, "raw_auto_min_bytes": 2048})
+        # invalid input -> None with a message about the offending field
+        invalid = (
+            ("var_pcap_dns_slow_ms", "abc", "DNS 慢查询阈值"),
+            ("var_pcap_dns_slow_ms", "", "DNS 慢查询阈值"),
+            ("var_pcap_dns_slow_ms", "0", "DNS 慢查询阈值"),
+            ("var_pcap_dns_slow_ms", "nan", "DNS 慢查询阈值"),
+            ("var_pcap_tcp_slow_ms", "-5", "TCP 建连慢阈值"),
+            ("var_pcap_tcp_slow_ms", "inf", "TCP 建连慢阈值"),
+            ("var_pcap_raw_auto_min_bytes", "1.5", "raw 快速路径最小字节"),
+            ("var_pcap_raw_auto_min_bytes", "0", "raw 快速路径最小字节"),
+        )
+
+        def reset():
+            self.app.var_pcap_dns_slow_ms.set(str(pcap_cfg.get("dns_slow_ms", 500)))
+            self.app.var_pcap_tcp_slow_ms.set(str(pcap_cfg.get("tcp_slow_ms", 1000)))
+            self.app.var_pcap_raw_auto_min_bytes.set(str(pcap_cfg.get("raw_auto_min_bytes", 524288)))
+
+        for var, raw, label in invalid:
+            with self.subTest(var=var, raw=raw):
+                reset()
+                getattr(self.app, var).set(raw)
+                self.app.silent_errors = False
+                self.app.last_error = None
+                with mock.patch("netops.gui.app.messagebox.showinfo") as info:
+                    self.assertIsNone(self.app._pcap_threshold_options())
+                info.assert_called_once()
+                self.assertEqual(info.call_args[0][0], "提示")
+                self.assertIn(label, info.call_args[0][1])
+                self.assertIn(label, self.app.last_error[0])
+        # silent_errors suppresses the dialog only; validation still fails
+        reset()
+        self.app.var_pcap_dns_slow_ms.set("oops")
+        self.app.silent_errors = True
+        with mock.patch("netops.gui.app.messagebox.showinfo") as info:
+            self.assertIsNone(self.app._pcap_threshold_options())
+        info.assert_not_called()
+        reset()
+
+    def test_pcap_thresholds_forwarded_to_analyze_pcap(self):
+        ev = {"meta": {"packets": 1, "duration_s": 0.1}, "conversations": [], "experts": []}
+        decision = {"diagnosis": "正常", "confidence": "high", "evidence": [], "advice": [],
+                    "action": None}
+        self.app.show_page("pcap")
+        self.root.update()
+        self.app.var_pcap_dns_slow_ms.set("250")
+        self.app.var_pcap_tcp_slow_ms.set("750.5")
+        self.app.var_pcap_raw_auto_min_bytes.set("1024")
+        seen = {}
+
+        def fake_analyze(path, target=None, **kw):
+            seen["path"] = path
+            seen["target"] = target
+            seen["kw"] = kw
+            return ev
+
+        # offline pcap file analysis
+        pcap = self.tmpdir / "sample.pcap"
+        pcap.write_bytes(b"")
+        self.app.var_pcap_file.set(str(pcap))
+        self.app.var_pcap_target.set("1.2.3.4")
+        with mock.patch("netops.pcap.analyzer.analyze_pcap", side_effect=fake_analyze), \
+                mock.patch("netops.decide.engine.decide", return_value=decision), \
+                mock.patch.object(self.app, "_record", return_value=("inc-pcap", "x.json")):
+            self.app.run_pcap_file()
+            self._pump(20.0)
+        self.assertFalse(self.app._busy)
+        self.assertEqual(seen, {"path": str(pcap), "target": "1.2.3.4",
+                                "kw": {"dns_slow_ms": 250, "tcp_slow_ms": 750.5,
+                                       "raw_auto_min_bytes": 1024}})
+        # live capture path passes the same thresholds to analyze_pcap
+        seen.clear()
+        self.app.var_pcap_target.set("")
+        cap_out = str(self.tmpdir / "cap.pcapng")
+
+        def fake_capture(**kw):
+            return {"ok": True, "packets": 1, "out": cap_out, "stopped": False}
+
+        with mock.patch("netops.capture.live.validate_filter", return_value=(True, "")), \
+                mock.patch("netops.capture.live.capture", side_effect=fake_capture), \
+                mock.patch("netops.pcap.analyzer.analyze_pcap", side_effect=fake_analyze), \
+                mock.patch("netops.decide.engine.decide", return_value=decision), \
+                mock.patch.object(self.app, "_record", return_value=("inc-cap", "x.json")):
+            self.app.run_capture()
+            self._pump(20.0)
+        self.assertFalse(self.app._busy)
+        self.assertEqual(seen, {"path": cap_out, "target": None,
+                                "kw": {"dns_slow_ms": 250, "tcp_slow_ms": 750.5,
+                                       "raw_auto_min_bytes": 1024}})
+        self.assertEqual(self.app.var_pcap_file.get(), cap_out)
+        self.assertIsNone(self.app._capture_stop)
+
+    def test_pcap_threshold_invalid_input_aborts_without_analyzing(self):
+        pcap_cfg = self._base_cfg.get("pcap") or {}
+        pcap = self.tmpdir / "sample.pcap"
+        pcap.write_bytes(b"")
+        self.app.show_page("pcap")
+        self.root.update()
+        self.app.var_pcap_file.set(str(pcap))
+        self.app.var_pcap_target.set("")
+
+        def reset():
+            self.app.var_pcap_dns_slow_ms.set(str(pcap_cfg.get("dns_slow_ms", 500)))
+            self.app.var_pcap_tcp_slow_ms.set(str(pcap_cfg.get("tcp_slow_ms", 1000)))
+            self.app.var_pcap_raw_auto_min_bytes.set(str(pcap_cfg.get("raw_auto_min_bytes", 524288)))
+
+        cases = (
+            ("var_pcap_dns_slow_ms", "abc", "DNS 慢查询阈值"),
+            ("var_pcap_tcp_slow_ms", "-1", "TCP 建连慢阈值"),
+            ("var_pcap_raw_auto_min_bytes", "1.5", "raw 快速路径最小字节"),
+            ("var_pcap_dns_slow_ms", "0", "DNS 慢查询阈值"),
+            ("var_pcap_tcp_slow_ms", "inf", "TCP 建连慢阈值"),
+            ("var_pcap_raw_auto_min_bytes", "", "raw 快速路径最小字节"),
+        )
+        for var, raw, label in cases:
+            with self.subTest(var=var, raw=raw):
+                reset()
+                getattr(self.app, var).set(raw)
+                self.app.silent_errors = False
+                with mock.patch("netops.pcap.analyzer.analyze_pcap") as analyze, \
+                        mock.patch("netops.gui.app.messagebox.showinfo") as info, \
+                        mock.patch.object(self.app, "_run_bg") as run_bg:
+                    self.app.run_pcap_file()
+                    self.root.update()
+                analyze.assert_not_called()
+                run_bg.assert_not_called()
+                info.assert_called_once()
+                self.assertEqual(info.call_args[0][0], "提示")
+                self.assertIn(label, info.call_args[0][1])
+                self.assertFalse(self.app._busy)
+                self.assertIn(label, self.app.last_error[0])
+        # the capture path also aborts before touching the capture backend
+        reset()
+        self.app.var_duration.set("3")
+        self.app.var_pcap_raw_auto_min_bytes.set("0")
+        self.app.silent_errors = False
+        with mock.patch("netops.capture.live.validate_filter") as validate, \
+                mock.patch("netops.capture.live.capture") as capture, \
+                mock.patch("netops.gui.app.messagebox.showinfo") as info, \
+                mock.patch.object(self.app, "_run_bg") as run_bg:
+            self.app.run_capture()
+            self.root.update()
+        info.assert_called_once()
+        self.assertIn("raw 快速路径最小字节", info.call_args[0][1])
+        capture.assert_not_called()
+        run_bg.assert_not_called()
+        validate.assert_not_called()
+        self.assertIsNone(self.app._capture_stop)
+        self.assertFalse(self.app._busy)
 
     # ---------------- scheduled check ----------------
     def test_auto_check_config_persist_and_schedule(self):

@@ -27,9 +27,11 @@ NetOps 网络诊断助手 —— 使用说明
       （程序不会自动向设备下发任何命令，需人工核对后执行）。
       批量分析时选中任意一行，也会显示该设备的配置总结、问题清单与合规检查。
       可选“规划基线”（可以是单个文件或目录），与当前配置比对出「配置漂移」（pvid / allow-pass / STP 等不一致）；
-      目录内多份基线会按设备名/厂家自动匹配，接口名支持 GigabitEthernet / GE / Gi 等写法归一化。
+      目录内多份基线会按设备名/厂家自动匹配，接口名支持 GigabitEthernet / GE / Gi 等写法归一化；
+      只在基线或只在现网出现的接口也会报告（仅基线 / 仅现网）。
       设备页新增「在线采集全部设备」按钮：读取 netops\inventory.json，按设备并发（Spinbox 1..16，默认 4 台）只读 SSH 或 SNMP 采集；
-      运行中有进度条与「已处理 x/y」，可点「取消」；单台失败不会中断其它设备；结果复用批量表格（诊断/可信度/动作码/问题/合规）。
+      可填「整批硬超时（秒）」（留空或 0 不限）；运行中有进度条与「已处理 x/y」，可点「取消」；单台失败不会中断其它设备；
+      被取消 / 超时的设备在结果表显示「已取消」/「硬超时」；结果复用批量表格（诊断/可信度/动作码/问题/合规）。
       命令行：netops online-batch ... 支持 --workers、--timeout（仅单设备 SSH/SNMP 连接超时）和
       --hard-timeout（整批总墙钟上限；超时设备记“采集失败”并标 timed_out）；第一次 Ctrl+C 优雅取消（未完成设备记 cancelled，仍输出 JSON）。
       SNMP 为无第三方依赖的只读 v1/v2c 补充：inventory 条目设 "protocol": "snmp" 和 "snmp_community"。
@@ -40,7 +42,8 @@ NetOps 网络诊断助手 —— 使用说明
   · 抓包分析：分析已有 .pcap/.pcapng 文件，或选网卡实时抓包后自动分析。
       抓包可随时点“停止抓包”；过滤条件写错会提前提示；异常发现会标出触发帧号和时间（帧 #N · 时间 ...）；
       还会显示“质量指标”：DNS 响应耗时（平均/P95/最大）、TCP 建连 RTT、慢流 Top。
-      慢阈值/raw 阈值可在 config.json 的 pcap 段或 CLI --dns-slow-ms/--tcp-slow-ms/--raw-auto-min-bytes 调整（默认 500ms/1000ms/512KiB）。
+      慢阈值/raw 阈值可在 config.json 的 pcap 段、CLI --dns-slow-ms/--tcp-slow-ms/--raw-auto-min-bytes 或抓包页输入框调整
+      （默认 500ms/1000ms/512KiB；抓包页输入仅本次运行生效，不写回 config）。
       点击异常卡片可定位并打开对应会话；双击会话行可看端点、DNS 记录（含 IPv6 AAAA）和相关异常。
       TLS 握手失败会标出原因（alert 名称/编号、TCP RST、ClientHello 后无 ServerHello）。
   · 历史记录与修复闭环：每次诊断自动保存；可标记“已处理 / 已忽略”、添加备注、导出 HTML 报告；自动清理过旧记录。

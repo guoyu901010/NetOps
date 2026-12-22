@@ -7,6 +7,7 @@ from netops.decide.engine import decide
 
 FIX = Path(__file__).resolve().parent / "fixtures"
 NO_TABLE = FIX / "does_not_exist.json"
+ACTION_CODES = Path(__file__).resolve().parents[1] / "action_codes.json"
 
 
 def load(name: str) -> dict:
@@ -101,6 +102,57 @@ class DeviceDecisionTests(unittest.TestCase):
                 self.assertEqual(d["confidence"], conf)
                 if diag != "正常":
                     self.assertEqual(d["action"], "ESCALATE")
+
+
+class DeviceDriftDecisionTests(unittest.TestCase):
+    @staticmethod
+    def _evidence(actual: dict, baseline_text: str) -> dict:
+        return {
+            "schema": "netops.device-evidence.v1",
+            "meta": {"device": "DRIFT-SW", "mode": "file"},
+            "interfaces": actual,
+            "interface_brief": [],
+            "errors": [],
+            "stp": {"disabled_ports": []},
+            "intent": {"config": baseline_text, "source": "file:intent.txt"},
+        }
+
+    def test_single_sided_interfaces_are_reported_as_drift(self):
+        # Common GE0/0/1 matches; GE0/0/2 is actual-only and GE0/0/9 baseline-only.
+        actual = {
+            "GigabitEthernet0/0/1": {"name": "GigabitEthernet0/0/1", "kind": "physical",
+                                    "link_type": "access", "pvid": 10},
+            "GigabitEthernet0/0/2": {"name": "GigabitEthernet0/0/2", "kind": "physical",
+                                    "link_type": "access", "pvid": 10},
+        }
+        baseline = "\n".join([
+            "version 5.20",
+            "sysname DRIFT-SW",
+            "#",
+            "interface GigabitEthernet0/0/1",
+            " port link-type access",
+            " port access vlan 10",
+            "#",
+            "interface GigabitEthernet0/0/9",
+            " port link-type access",
+            " port access vlan 10",
+            "#",
+        ]) + "\n"
+        d = decide(self._evidence(actual, baseline), table_path=ACTION_CODES)
+        self.assertEqual(d["diagnosis"], "配置漂移")
+        self.assertEqual(d["confidence"], "high")
+        expected = [
+            "GigabitEthernet0/0/2: 基线中不存在（仅现网配置）",
+            "GigabitEthernet0/0/9: 现网中不存在（仅基线有）",
+        ]
+        self.assertEqual(d["action_params"]["diffs"], expected)
+        self.assertEqual(d["action_params"]["interfaces"],
+                         ["GigabitEthernet0/0/2", "GigabitEthernet0/0/9"])
+        evidence = " ".join(d["evidence"])
+        self.assertIn("2 处差异", evidence)
+        for diff in expected:
+            self.assertIn(diff, evidence)
+        self.assertFalse(any("与基线配置对比一致" in e for e in d["evidence"]))
 
 
 class ConflictTests(unittest.TestCase):

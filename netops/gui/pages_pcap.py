@@ -1,6 +1,7 @@
 """PCAP page mixin for the NetOps tkinter app (offline analysis + live capture)."""
 from __future__ import annotations
 
+import math
 import threading
 import time
 import traceback
@@ -9,6 +10,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from ..config import DEFAULTS as CONFIG_DEFAULTS
 from . import presenters
 from .widgets import (
     BG, BORDER, CARD, FG, FONT, FONT_B, FONT_BIG, FONT_H, FONT_MONO, INFO, MUTED,
@@ -30,17 +32,36 @@ class PcapMixin:
         box.pack(fill="x", padx=26, pady=(4, 10))
         self.var_pcap_file = tk.StringVar(value="")
         self.var_pcap_target = tk.StringVar(value="")
+        pcap_cfg = self.cfg.get("pcap") if isinstance(getattr(self, "cfg", None), dict) else None
+        pcap_cfg = pcap_cfg if isinstance(pcap_cfg, dict) else {}
+        pcap_defaults = CONFIG_DEFAULTS["pcap"]
+        self.var_pcap_dns_slow_ms = tk.StringVar(
+            value=str(pcap_cfg.get("dns_slow_ms", pcap_defaults["dns_slow_ms"])))
+        self.var_pcap_tcp_slow_ms = tk.StringVar(
+            value=str(pcap_cfg.get("tcp_slow_ms", pcap_defaults["tcp_slow_ms"])))
+        self.var_pcap_raw_auto_min_bytes = tk.StringVar(
+            value=str(pcap_cfg.get("raw_auto_min_bytes", pcap_defaults["raw_auto_min_bytes"])))
         r1 = tk.Frame(box, bg=CARD)
         r1.pack(fill="x", padx=16, pady=(14, 6))
         tk.Label(r1, text="抓包文件：", font=FONT, bg=CARD, fg=FG).pack(side="left")
         _entry(r1, self.var_pcap_file).pack(side="left", fill="x", expand=True, padx=(6, 8))
         _btn(r1, "浏览…", lambda: self._browse_file(self.var_pcap_file, [("抓包文件", "*.pcap *.pcapng"), ("所有文件", "*.*")]), kind="ghost").pack(side="left", padx=(0, 8))
         r2 = tk.Frame(box, bg=CARD)
-        r2.pack(fill="x", padx=16, pady=(0, 14))
+        r2.pack(fill="x", padx=16, pady=(0, 8))
         tk.Label(r2, text="目标过滤（可留空）：", font=FONT, bg=CARD, fg=FG).pack(side="left")
         _entry(r2, self.var_pcap_target, width=30).pack(side="left", padx=(6, 6))
         tk.Label(r2, text="例如 1.2.3.4 或 1.2.3.4:443", font=FONT, bg=CARD, fg=MUTED).pack(side="left", padx=(0, 12))
         _btn(r2, "开始分析", self.run_pcap_file, kind="info").pack(side="left")
+        rt = tk.Frame(box, bg=CARD)
+        rt.pack(fill="x", padx=16, pady=(0, 4))
+        tk.Label(rt, text="DNS 慢查询阈值(ms)：", font=FONT, bg=CARD, fg=FG).pack(side="left")
+        _entry(rt, self.var_pcap_dns_slow_ms, width=7).pack(side="left", padx=(4, 10))
+        tk.Label(rt, text="TCP 建连慢阈值(ms)：", font=FONT, bg=CARD, fg=FG).pack(side="left")
+        _entry(rt, self.var_pcap_tcp_slow_ms, width=7).pack(side="left", padx=(4, 10))
+        tk.Label(rt, text="raw 快速路径最小字节：", font=FONT, bg=CARD, fg=FG).pack(side="left")
+        _entry(rt, self.var_pcap_raw_auto_min_bytes, width=10).pack(side="left", padx=(4, 10))
+        tk.Label(box, text="阈值仅本次运行生效（默认取 config.json 的 pcap 段 / 内置默认值，不写回配置文件）。",
+                 font=("Microsoft YaHei UI", 9), bg=CARD, fg=MUTED, anchor="w").pack(fill="x", padx=16, pady=(0, 14))
 
         # live capture
         box2 = tk.Frame(page, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
@@ -458,6 +479,9 @@ class PcapMixin:
         return win
 
     def run_pcap_file(self):
+        thresholds = self._pcap_threshold_options()
+        if thresholds is None:
+            return
         path = self.var_pcap_file.get().strip()
         if not path or not Path(path).exists():
             messagebox.showinfo("提示", "请选择存在的抓包文件（.pcap / .pcapng）。", parent=self.root)
@@ -467,7 +491,7 @@ class PcapMixin:
         def work():
             from ..decide.engine import decide
             from ..pcap.analyzer import analyze_pcap
-            ev = analyze_pcap(path, target=target)
+            ev = analyze_pcap(path, target=target, **thresholds)
             decision = decide(ev, table_path=self._table_path())
             inc_id, _ = self._record({"pcap": ev}, decision, "gui-pcap-file")
             return {"ev": ev, "decision": decision, "incident_id": inc_id}
@@ -477,6 +501,54 @@ class PcapMixin:
                             incident_id=res.get("incident_id"))
 
         self._run_bg("抓包文件分析", work, done)
+
+    def _pcap_threshold_options(self):
+        """Read and validate the pcap tuning inputs on the Tk main thread.
+
+        Returns the ``dns_slow_ms`` / ``tcp_slow_ms`` / ``raw_auto_min_bytes``
+        keyword arguments for ``analyze_pcap``, or ``None`` after reporting
+        invalid input so callers abort before starting a capture/analysis.
+        """
+        fields = (
+            ("var_pcap_dns_slow_ms", "dns_slow_ms", "DNS 慢查询阈值(ms)", False),
+            ("var_pcap_tcp_slow_ms", "tcp_slow_ms", "TCP 建连慢阈值(ms)", False),
+            ("var_pcap_raw_auto_min_bytes", "raw_auto_min_bytes", "raw 快速路径最小字节", True),
+        )
+        options: dict[str, int | float] = {}
+        for var_name, key, label, whole in fields:
+            try:
+                raw = str(getattr(self, var_name).get()).strip()
+            except (AttributeError, tk.TclError):
+                raw = ""
+            value: int | float | None = None
+            try:
+                if not raw:
+                    raise ValueError
+                if whole:
+                    num = float(raw)
+                    if math.isfinite(num) and num > 0 and num.is_integer():
+                        value = int(num)
+                else:
+                    try:
+                        value = int(raw, 10)
+                    except ValueError:
+                        num = float(raw)
+                        if math.isfinite(num) and num > 0:
+                            value = num
+                    else:
+                        if value <= 0:
+                            value = None
+            except (TypeError, ValueError, OverflowError):
+                value = None
+            if value is None:
+                msg = (f"{label}无效（当前：{raw or '空'}）：请填写大于 0 的"
+                       f"{'整数' if whole else '数字'}。")
+                self.last_error = (msg, "")
+                if not getattr(self, "silent_errors", False):
+                    messagebox.showinfo("提示", msg, parent=self.root)
+                return None
+            options[key] = value
+        return options
 
     def _finish_capture_ui(self):
         self._capture_stop = None
@@ -496,6 +568,9 @@ class PcapMixin:
                 pass
 
     def run_capture(self):
+        thresholds = self._pcap_threshold_options()
+        if thresholds is None:
+            return
         try:
             duration = max(1, min(60, int(self.var_duration.get())))
         except ValueError:
@@ -551,7 +626,7 @@ class PcapMixin:
                     f"{duration} 秒内没有抓到任何数据包：请确认网卡选择正确（当前：{iface or '默认'}）、"
                     "过滤条件不要过严，并在抓包期间访问网络（如刷新网页）后重试。"
                 )
-            ev = analyze_pcap(cap["out"], target=None)
+            ev = analyze_pcap(cap["out"], target=None, **thresholds)
             decision = decide(ev, table_path=self._table_path())
             inc_id, _ = self._record({"pcap": ev, "capture": cap}, decision, "gui-capture")
             return {"ev": ev, "decision": decision, "incident_id": inc_id, "cap": cap}
@@ -581,4 +656,3 @@ class PcapMixin:
 
         self.root.after(300, tick)
         self._run_bg(f"实时抓包（{duration} 秒）", work, done, on_error=on_error)
-

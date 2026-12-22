@@ -8,11 +8,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- GUI inputs for the pcap thresholds (`dns_slow_ms`, `tcp_slow_ms`, `raw_auto_min_bytes`) on the
+  capture page. Values default to `config.pcap` / built-in defaults, are validated on the Tk main
+  thread and are passed to `analyze_pcap` for both offline analysis and live capture (current run
+  only; not persisted back to config).
+- GUI input for the online-batch hard timeout ("整批硬超时（秒）", blank or 0 = unlimited),
+  passed to `analyze_inventory(..., hard_timeout_s=...)` and disabled while a batch is running.
+
 ### Changed
 
+- Config drift now reports single-sided interfaces as well: interfaces only in the running config
+  (`<name>: 基线中不存在（仅现网配置）`) or only in the baseline
+  (`<name>: 现网中不存在（仅基线有）`) are listed by `device.analysis.intent_diffs` and by the
+  device decide rule (also added to `action_params["interfaces"]`). Previously only interfaces
+  present on both sides were compared.
+- Cancelled / timed-out online-batch rows now show `已取消` / `硬超时` (warn colour) instead of
+  `分析失败`; the decision card and summary text explain that collection was not completed.
 - Grouped Dependabot dependency bump (PR #5, after the v0.2.0 release): `coverage` 7.18.0,
   `PyYAML` 6.0.5, `bcrypt` 5.1.0, `zstandard` 0.26.0. The requirements test now accepts any
   PyYAML 6.x patch pin instead of hard-coding 6.0.3.
+
+### Security
+
+- Build-only `Pillow` pin bumped 12.3.0 → 13.0.0 (used by GUI screenshot/smoke tooling; not
+  bundled in `dist/NetOps`), clearing the Dependabot advisory alerts; the Dependabot
+  major-version ignore for Pillow was removed.
 
 ## [0.2.0] - 2026-12-22
 

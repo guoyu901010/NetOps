@@ -34,7 +34,7 @@ python -m netops.gui
 ```
 
 - 运行/测试依赖见 [`requirements-dev.txt`](requirements-dev.txt)（scapy 2.8.0、coverage 7.17.3、pywin32 312、PyYAML 6.0.3）；
-  打包另需 [`requirements-build.txt`](requirements-build.txt)（PyInstaller 6.22.3、Pillow 12.3.0）。
+  打包另需 [`requirements-build.txt`](requirements-build.txt)（PyInstaller 6.22.3、Pillow 13.0.0）。
 - 不要把 `.venv/`、`netops/config.json`、`netops/inventory.json`、`netops/logs/`、`dist/`、`artifacts/`、`.coverage` 提交进 git（`.gitignore` 已覆盖）。
 - 脚本按 `NETOPS_PY` 环境变量 → `PATH` 上的 `python` → 常见 Python 3.13 安装路径的顺序解析 Python；机器上有多个 Python 时建议设置 `NETOPS_PY`。
 - 系统 `python` 不是 3.13 时，请用 `py -3.13` 或绝对路径调用。

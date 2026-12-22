@@ -36,7 +36,7 @@ NetOps 自身代码以 [MIT License](LICENSE) 发布。下列第三方组件的�
 | PyInstaller | 6.22.3 | GPL-2.0-or-later，附 **bootloader exception**（允许用其构建并分发非自由/商业程序） | 构建 `NetOps.exe` / `NetOpsCLI.exe`；生成的 exe 内含 PyInstaller bootloader，适用该例外 | [许可说明](https://pyinstaller.org/en/stable/license.html) · [源码](https://github.com/pyinstaller/pyinstaller) |
 | Inno Setup | 6.7.3 | Inno Setup License（免费使用；构建器本身不随项目源码分发） | 仅构建时生成 `dist/NetOps-Setup.exe`；安装器内含 Inno Setup 运行时代码，按其许可使用 | [官网](https://jrsoftware.org/isinfo.php) · [许可](https://jrsoftware.org/files/is/license.txt) |
 | coverage | 7.17.3 | Apache-2.0 | 仅测试覆盖率（`scripts/coverage.ps1`，门槛 75%）；不进入发行包 | [coveragepy](https://github.com/nedbat/coveragepy) · [LICENSE](https://github.com/nedbat/coveragepy/blob/master/LICENSE.txt) |
-| Pillow | 12.3.0 | HPND（Pillow 的 MIT-CMU 许可文本） | 构建/开发辅助（GUI 冒烟截图 `netops/gui/smoke.py` 使用 `ImageGrab`）；当前发行包未包含 | [Pillow](https://github.com/python-pillow/Pillow) · [LICENSE](https://github.com/python-pillow/Pillow/blob/main/LICENSE) |
+| Pillow | 13.0.0 | HPND（Pillow 的 MIT-CMU 许可文本） | 构建/开发辅助（GUI 冒烟截图 `netops/gui/smoke.py` 使用 `ImageGrab`）；当前发行包未包含 | [Pillow](https://github.com/python-pillow/Pillow) · [LICENSE](https://github.com/python-pillow/Pillow/blob/main/LICENSE) |
 | GitHub Actions（`actions/checkout`、`actions/setup-python`、`actions/upload-artifact` 等） | 见 workflow | 各 action 的 MIT 等许可 | 仅 CI / 发布流程使用，不随产品分发 | [GitHub Actions](https://docs.github.com/actions) |
 
 ## 3. 不随项目分发的外部组件
@@ -67,6 +67,6 @@ NetOps 自身代码采用 MIT，并不改变其中第三方组件（尤其 scapy
 ## 5. 如何核对 / 获取完整文本
 
 - 直接依赖 pin 见 [`requirements-dev.txt`](requirements-dev.txt) 与 [`requirements-build.txt`](requirements-build.txt)；
-- 已安装轮子的许可文件在其 `*.dist-info/licenses/` 目录中（例如 `scapy-2.8.0.dist-info/licenses/LICENSE`、`pillow-12.3.0.dist-info/licenses/LICENSE`）；
+- 已安装轮子的许可文件在其 `*.dist-info/licenses/` 目录中（例如 `scapy-2.8.0.dist-info/licenses/LICENSE`、`pillow-13.0.0.dist-info/licenses/LICENSE`）；
 - `dist\NetOps\_internal\` 下的 `*.dist-info` 可用于核对该构建实际包含的包；
 - 如对本文件有疑问或发现遗漏，请开普通 issue（不要包含敏感信息）或按 [`SECURITY.md`](SECURITY.md) 私下报告安全问题。

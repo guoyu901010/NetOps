@@ -20,10 +20,8 @@ updates:
       prefix: "chore(deps)"
       prefix-development: "chore(deps-dev)"
     ignore:
-      # Pillow / cryptography versions are pinned to the validated v0.2.0 release bundle;
+      # cryptography is a runtime module pulled into the shipped bundle by PyInstaller;
       # major bumps need a full rebuild + selftest before being proposed.
-      - dependency-name: "pillow"
-        update-types: ["version-update:semver-major"]
       - dependency-name: "cryptography"
         update-types: ["version-update:semver-major"]
   # GitHub Actions used by .github/workflows/*.yml.

@@ -10,9 +10,9 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 ## 主要能力
 
 - **一键体检**：网卡、网关、DNS、系统代理、HTTPS/TCP 连通性；给出诊断、置信度、判断依据、处理建议。
-- **设备配置分析**：华为 VRP、H3C Comware、思科 IOS/XE、锐捷 RGOS、中兴 ZXROS、Juniper Junos 离线解析；规划基线漂移；8 类合规检查（仅建议，不下发）。
-- **在线只读采集**：SSH（单会话、`display/show`，默认持久 `known_hosts` + `accept-new` 主机密钥校验）与 SNMP v1/v2c（GET/GETNEXT/GETBULK，自实现 BER，无第三方依赖；**community 必须显式配置**，无默认 `public`；IPv6 字面量；SNMPv3/USM 暂不支持并明确报错）；多设备批量并发，整批硬超时/取消/进度，GUI 并发 1..16 可调。
-- **抓包深挖**：实时抓包（需另装 Npcap）或分析 pcap/pcapng；DNS/TCP 耗时、慢流 Top、TLS 握手失败原因、专家帧锚点；大文件自动走纯 Python raw 快速路径；慢阈值/raw 阈值可经配置、CLI 或 API 调整。
+- **设备配置分析**：华为 VRP、H3C Comware、思科 IOS/XE、锐捷 RGOS、中兴 ZXROS、Juniper Junos 离线解析；规划基线漂移（含仅基线 / 仅现网的单侧接口差异）；8 类合规检查（仅建议，不下发）。
+- **在线只读采集**：SSH（单会话、`display/show`，默认持久 `known_hosts` + `accept-new` 主机密钥校验）与 SNMP v1/v2c（GET/GETNEXT/GETBULK，自实现 BER，无第三方依赖；**community 必须显式配置**，无默认 `public`；IPv6 字面量；SNMPv3/USM 暂不支持并明确报错）；多设备批量并发，整批硬超时/取消/进度，GUI 并发 1..16 与整批硬超时可调。
+- **抓包深挖**：实时抓包（需另装 Npcap）或分析 pcap/pcapng；DNS/TCP 耗时、慢流 Top、TLS 握手失败原因、专家帧锚点；大文件自动走纯 Python raw 快速路径；慢阈值/raw 阈值可经配置、CLI、GUI 或 API 调整。
 - **修复闭环**：一键复测、撤销上次执行（`rollback`）、诊断包 ZIP（导出自动脱敏；pcap 附件原样，分享前请核对）、执行时间线。
 - **无人值守巡检**：Windows 任务计划脚本（`scripts/netops_scheduled_check.ps1` + 注册/注销脚本），无 GUI 也能做端点头检、可选 `online-batch` + `trend`，写 `netops/logs/scheduled/`，详见 [`packaging/SCHEDULING.md`](packaging/SCHEDULING.md)。
 - **交付体验**：Inno Setup 安装器、首次使用向导、Npcap 检测与官方下载引导、系统托盘、`NetOps.exe --selftest` 自检、`NetOpsCLI.exe` 命令行；安装包内含 MIT `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 scapy GPL-2.0 文本。
@@ -30,7 +30,7 @@ v0.2.0 资产：`NetOps-v0.2.0-win64.zip`、`NetOps-Setup.exe`、`SHA256SUMS.txt
 python -m pip install -r requirements-dev.txt
 python -m netops --help                 # CLI
 python -m netops.gui                    # 图形界面
-python -m unittest discover -s netops/tests -t .   # 855 tests
+python -m unittest discover -s netops/tests -t .   # 864 tests
 ```
 
 打包/安装器（需 Inno Setup 6.7.3 + `requirements-build.txt`）：
@@ -58,7 +58,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 
 ## 测试与 CI
 
-- 全量：**855 项测试**（35 个文件），本地 0 skip；覆盖率 **80.4%**（line-rate 0.8049；11,718 stmts / 2,286 miss；门槛 75%）。
+- 全量：**864 项测试**（35 个文件），本地 0 skip；覆盖率 **81.1%**（line-rate 0.8107；11,846 stmts / 2,243 miss；门槛 75%）。
 - 本地：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（compile → JSON 资产 → 测试+覆盖率 → CLI --help → doctor）。
 - GitHub Actions（`.github/workflows/ci.yml`，`windows-latest` + Python 3.13，Actions Node24）：
   - `Tests and coverage`：快速测试 + 覆盖率；

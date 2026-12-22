@@ -34,11 +34,14 @@ def _intent_config(ev: dict[str, Any]) -> str | None:
 
 def _compare_interfaces(interfaces: dict[str, dict[str, Any]],
                         base_ifs: dict[str, dict[str, Any]]) -> tuple[list[str], list[str]]:
-    """Compare link_type/pvid/allow_pass/stp for interfaces present in both.
+    """Compare link_type/pvid/allow_pass/stp and report single-sided interfaces.
 
     Interface names are compared via :func:`netops.device.names.canonical_interface_map`
     so renamed/abbreviated spellings (GigabitEthernet1/0/1 vs GE1/0/1 vs Gi1/0/1)
-    still line up; reported names use the actual config's spelling.
+    still line up; reported names use the actual config's spelling for common and
+    actual-only interfaces, and the baseline spelling for baseline-only interfaces.
+    Interfaces present on only one side are reported as drift as well, matching
+    :func:`netops.device.analysis.intent_diffs`.
     """
     from ..device.names import canonical_interface_map
 
@@ -70,6 +73,18 @@ def _compare_interfaces(interfaces: dict[str, dict[str, Any]],
             diffs.append(f"{name}: stp 期望 {_fmt(exp_stp)} / 实际 {_fmt(act_stp)}")
         if len(diffs) > before:
             names.append(name)
+    for canon in sorted(set(amap) - set(bmap)):
+        name = amap[canon]
+        if not isinstance(interfaces.get(name), dict):
+            continue
+        diffs.append(f"{name}: 基线中不存在（仅现网配置）")
+        names.append(name)
+    for canon in sorted(set(bmap) - set(amap)):
+        bname = bmap[canon]
+        if not isinstance(base_ifs.get(bname), dict):
+            continue
+        diffs.append(f"{bname}: 现网中不存在（仅基线有）")
+        names.append(bname)
     return names, diffs
 
 

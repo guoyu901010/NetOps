@@ -10,7 +10,7 @@
 #   packaging/build_installer.ps1 -Iscc <path> to override the ISCC.exe location).
 -r requirements-dev.txt
 pyinstaller==6.22.3
-pillow==12.3.0
+pillow==13.0.0
 # Transitive modules that PyInstaller collects through scapy's optional features and
 # that therefore end up in dist/NetOps/_internal unless pinned/excluded; pin them so the
 # shipped bundle is reproducible (see THIRD_PARTY_NOTICES.md).

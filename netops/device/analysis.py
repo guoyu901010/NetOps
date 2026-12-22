@@ -59,7 +59,12 @@ def _trunk_mismatches(ifaces: dict) -> list[tuple[str, str]]:
 
 
 def intent_diffs(ev: dict) -> list[str] | None:
-    """Compare actual config against ev["intent"]["config"]; None if no baseline."""
+    """Compare actual config against ev["intent"]["config"]; None if no baseline.
+
+    Interfaces present on both sides (matched by canonical name) are compared
+    field by field; interfaces present on only one side are reported as drift
+    too (actual-only uses the actual spelling, baseline-only the baseline spelling).
+    """
     intent = ev.get("intent") or {}
     text = intent.get("config")
     if not text:
@@ -91,6 +96,13 @@ def intent_diffs(ev: dict) -> list[str] | None:
             diffs.append(f"{name}: allow-pass 期望 {b.get('allow_pass') or []} / 实际 {a.get('allow_pass') or []}")
         if (a.get("stp") or None) != (b.get("stp") or None):
             diffs.append(f"{name}: STP 期望 {b.get('stp') or '默认'} / 实际 {a.get('stp') or '默认'}")
+    # 单侧接口：共同接口比较之后，仅现网 / 仅基线的接口也属于配置漂移。
+    for canon in sorted(set(amap) - set(bmap)):
+        name = amap[canon]
+        diffs.append(f"{name}: 基线中不存在（仅现网配置）")
+    for canon in sorted(set(bmap) - set(amap)):
+        bname = bmap[canon]
+        diffs.append(f"{bname}: 现网中不存在（仅基线有）")
     return diffs
 
 

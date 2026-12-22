@@ -203,6 +203,16 @@ def batch_item_summary_text(item: dict) -> str:
         return ""
     item = redact_secrets(item)
     lines: list[str] = []
+    state = "已取消" if item.get("cancelled") else ("硬超时" if item.get("timed_out") else "")
+    error = item.get("error")
+    if state:
+        # Placeholder item: the device was never collected, so there is no real
+        # config summary / problem list.  Say why instead of showing a bogus
+        # "分析失败" / clean-compliance result for a device we never read.
+        text = f"采集未完成：{state}"
+        if error:
+            text += f"（{error}）"
+        return text
     summary = item.get("summary")
     if summary:
         lines.append("配置总结：" + str(summary))
@@ -216,9 +226,9 @@ def batch_item_summary_text(item: dict) -> str:
                 lines.append(f"  【{sev_zh.get(p.get('severity'), p.get('severity'))}】{p.get('item', '')}：{p.get('detail', '')}")
         if len(problems) > 20:
             lines.append(f"  …共 {len(problems)} 项")
-    elif item.get("error"):
+    elif error:
         lines.append("")
-        lines.append("分析失败：" + str(item.get("error")))
+        lines.append("分析失败：" + str(error))
     compliance = item.get("compliance")
     if isinstance(compliance, list):
         if compliance:
@@ -286,9 +296,10 @@ def batch_row_values(item: dict) -> tuple[str, str, str, str, str, str]:
         file_name = PurePath(file_name).name or file_name
     except Exception:
         pass
-    if item.get("error"):
+    state = "已取消" if item.get("cancelled") else ("硬超时" if item.get("timed_out") else "")
+    if state or item.get("error"):
         return (file_name, str(item.get("device") or "-"), str(item.get("vendor_label") or item.get("vendor") or "-"),
-                "分析失败", "", "—")
+                state or "分析失败", "", "—")
     diagnosis = str(item.get("diagnosis") or "未知")
     conf = fmt_conf(item.get("confidence") or "")
     action = str(item.get("action") or "无需处理")
@@ -297,6 +308,8 @@ def batch_row_values(item: dict) -> tuple[str, str, str, str, str, str]:
 
 
 def batch_row_tag(item: dict) -> str:
+    if item.get("cancelled") or item.get("timed_out"):
+        return "warn"
     if item.get("error"):
         return "bad"
     diag = str(item.get("diagnosis") or "")
@@ -309,8 +322,9 @@ def batch_row_tag(item: dict) -> str:
 
 def batch_item_decision(item: dict) -> dict:
     """Return a DecisionCard-compatible decision dict for a batch item."""
+    state = "已取消" if item.get("cancelled") else ("硬超时" if item.get("timed_out") else "")
     d = item.get("decision")
-    if isinstance(d, dict) and d.get("diagnosis"):
+    if isinstance(d, dict) and d.get("diagnosis") and not state:
         return d
     advice = item.get("advice")
     if isinstance(advice, str):
@@ -318,10 +332,25 @@ def batch_item_decision(item: dict) -> dict:
     evidence = item.get("evidence")
     if not isinstance(evidence, list):
         evidence = []
-    if item.get("error"):
-        evidence = [f"分析失败：{item.get('error')}"] + evidence
+    error = item.get("error")
+    if state:
+        # Cancelled / timed-out devices were never collected: keep the error as
+        # evidence, but lead with the real reason instead of "分析失败".
+        if error:
+            evidence = [f"采集未完成（{state}）：{error}"] + evidence
+        diagnosis = state
+    else:
+        if error:
+            evidence = [f"分析失败：{error}"] + evidence
+        diagnosis = item.get("diagnosis") or ("分析失败" if error else "未知")
+    if state and isinstance(d, dict):
+        d = dict(d)
+        d["diagnosis"] = diagnosis
+        d["evidence"] = evidence
+        d.setdefault("advice", advice or [])
+        return d
     return {
-        "diagnosis": item.get("diagnosis") or ("分析失败" if item.get("error") else "未知"),
+        "diagnosis": diagnosis,
         "confidence": item.get("confidence") or "",
         "evidence": evidence,
         "advice": advice or [],

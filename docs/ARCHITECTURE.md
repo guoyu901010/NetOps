@@ -209,7 +209,7 @@ GUI 页面（首页、本机网络、设备、抓包、历史、设置）通过�
 - SSH/SNMP 在线采集尚未做真机联调（仅 mock/样例测试）；非华为厂商解析器以合成样例验证。
 - SNMP 仅 v1/v2c 只读（无 v3/USM、无 SET）；配置语义只覆盖 IF-MIB 接口表，无 VLAN/Trunk/STP 配置语义。
 - 抓包分析不做 TCP 重组/TLS 解密；TLS 判断为启发式；纯 Python raw 路径仅对 ≥阈值且全为以太网 linktype 的抓包自动启用。
-- 配置漂移仅比对两侧都存在的接口；仅单侧存在的接口不报告。
+- 配置漂移比较共同接口并报告单侧接口差异（仅基线 / 仅现网）；单侧接口也会计入配置漂移。
 - 执行层仅有 3 个本机动作；其它建议人工处理；已打开的程序可能需重启才能感知代理环境变量变化。
 - 当前预构建为自签开发证书（非公开受信）；SignPath 申请尚未提交；无自动更新。
 
@@ -219,6 +219,6 @@ GUI 页面（首页、本机网络、设备、抓包、历史、设置）通过�
 
 - **新增诊断类别**：同步 `schema/decision.v1.json` 枚举、`decide/advice.py`、`action_codes.json`（+ draft）、对应 `rules_*.py`，并补覆盖测试；
 - **新增设备厂家**：写 `device/<vendor>.py`（`parse_running_config` + 可选 `parse_interface_brief`）→ 在 `registry.py` 注册标签/命令/pager → `detect.py` 加识别 → `fixtures_data.VENDOR_CONFIGS` 加样例 → 运行 `python -m netops.tests.make_fixtures` → 补测试；
-- **修改 GUI 方法**：`test_gui_split.py` 冻结了 106 个方法的归属与 AST 哈希；有意改动需同步 `EXPECTED_METHODS` 与 `fixtures/gui_split_baseline.json` 并在 PR 说明；
+- **修改 GUI 方法**：`test_gui_split.py` 冻结了 112 个方法的归属与 AST 哈希；有意改动需同步 `EXPECTED_METHODS` 与 `fixtures/gui_split_baseline.json` 并在 PR 说明；
 - **修改 schema/CLI/配置键**：保持向后兼容，更新 `netops/README.md`、`CHANGELOG.md` 的 `[Unreleased]` 与测试；
 - **贡献流程与测试/构建命令**：见 [`CONTRIBUTING.md`](../CONTRIBUTING.md)；漏洞报告见 [`SECURITY.md`](../SECURITY.md)。
