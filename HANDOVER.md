@@ -1080,3 +1080,22 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 - 为什么老触发：此会话三轮大任务累积很长，修剪后 prompt 仍约 52 万，离 550,464 阈值只剩约 3 万；再读几份长输出/多做几次工具调用就又过线。不是故障，是自动兜底在工作。
 - 可选的降频办法（尚未执行）：把该模型 maxTokens 从 384k 降到例如 64k → 阈值变为 min(800k, 1M−64k−65,536=870,464)=**800,000**（代价是单次回复输出上限降低）；或者长任务另开新会话、工具输出节制；不建议 `auto:false`（可能直接 context overflow）。
 - 新会话是全新上下文，不继承本会话的累积；用户已表示「写交接 我新开会话继续」。本轮只改交接文档并 push，不改代码/版本/构建/Release（v0.4.1 状态不变）。
+
+---
+
+## 33. 2026-12-23 14:24：文档口径修正 + 全量 CI 复跑（无代码改动）
+
+- 用户要求「修文档…跑次全量测试…收工」。本轮**只改文档**，不改代码、版本、构建产物或 Release；v0.4.1 pre-release / tag `272cf43` 状态不变。
+- 修正 `SECURITY.md`：
+  - Out of scope 的旧限制举例（SNMPv3、TLS 解密、TCP 重组、自动更新）换成当前真实限制（系统 SSH 仅现代算法/密钥、TLS 解密仅用户提供 keylog 的 TLS 1.2 AES-GCM、SNMP 只读不执行 SET、自动更新仅显式 `--install` 时执行）。
+  - 「SNMP community 与设备凭据」段改为实际能力：支持 **v1/v2c/v3** 的只读 GET / GETNEXT / v2c GETBULK，不支持 SET；v3/USM 支持 noAuthNoPriv/authNoPriv/authPriv，认证 MD5/SHA-1/SHA-2，加密 AES-128/192/256 与 RFC 3414 DES-CBC（3DES 非标准，不支持），生产建议 authPriv；v1/v2c community 必须显式配置；v3 凭据只保存在本地 inventory/config，限权保管，不写入 evidence 或错误信息。
+  - 签名说明从 `v0.1.0` 更新为当前 `v0.4.1`（仍自签开发证书、pre-release，其他机器默认不信任）。
+- 修正 `netops/README.md` SNMP 速查：`snmp_v3_priv_protocol` 增加 `des`（`des-cbc` 为别名，RFC 3414 DES-CBC；3DES 非标准不支持），删除过时的「DES 暂不支持（明确报错）」。
+- 在 `CHANGELOG.md` `[Unreleased]` 记录文档修正（无功能改动）。
+- 全量验证（本机 PowerShell 7，Python 3.13.14）：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1` **exit 0 / CI PASSED**。
+  - compile check OK；ruff check All checks passed；mypy Success: no issues found in 3 source files；JSON parse OK: 12 files。
+  - 测试：**1257 tests OK**（coverage 下 95.46s）。
+  - 覆盖率：**83.72% line（14188/16947）/ 78.78% branch（4845/6150）/ combined 82.40%**；门槛 75% 通过。
+  - CLI `--help` smoke OK；doctor smoke OK（schema `netops.delivery.v1`，7 checks，npcap installed=True，写 `artifacts/doctor.json`）；SBOM OK（CycloneDX 1.5，23 components，写 `artifacts/sbom.cdx.json`）。
+  - 日志：`artifacts/ci-docs-2026-12-23.log`、`artifacts/coverage.xml`、`artifacts/htmlcov/`（均 gitignored；`artifacts/doctor.json`/`sbom.cdx.json` 被 smoke 重新生成）。托管 CI 未触发（仅文档改动，按本地全量 CI 为准）；后续 push 结果以 `git log -1` 与 remote 为准。
+- 健康状态：`gh issue list --state open` 为 `[]`（0 open issues/PR）；源码无 TODO/FIXME；结论仍为**没有已知必修功能缺陷**，保持 v0.4.1 冻结，后续可选事项见 §31.6 与 NEXT_SESSION §5。

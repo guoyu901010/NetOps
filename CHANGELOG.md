@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Documentation corrections (no code changes)**: `SECURITY.md` now describes the actual SNMP
+  capability (v1/v2c/v3 read-only GET/GETNEXT/v2c GETBULK, no SET; USM noAuthNoPriv/authNoPriv/
+  authPriv with MD5/SHA-1/SHA-2 and AES-128/192/256 or RFC 3414 DES-CBC; 3DES unsupported) and
+  the local-only storage of v3 credentials, and its signing note now names the current v0.4.1
+  self-signed pre-release. `netops/README.md` SNMP quick reference now lists `des`
+  (`des-cbc` alias) instead of claiming DES is unsupported.
+
 ## [0.4.1] - 2026-12-23
 
 > First real-device integration release (Ruijie **S5750V2-48GT4XS-L**, RGOS 11.4(1)B73):

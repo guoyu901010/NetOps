@@ -65,7 +65,7 @@ NetOps 的攻击面主要来自：本地输入（配置、证据、pcap、动作
 - 需要本机管理员权限、物理接触、已控制受害者机器或可篡改本地文件（`netops/config.json`、`netops/inventory.json`、`netops/action_codes.json` 等）的攻击；
   本地配置由用户控制并被视为可信输入；
 - 第三方组件（Windows、Npcap、OpenSSH、Python、scapy、pywin32、Pillow 等）自身的漏洞——请上报给对应上游，我们会在合适时更新依赖 pin；
-- 单纯的功能缺失、诊断误判、UI/性能问题或已知限制（SNMPv3、TLS 解密、TCP 重组、自动更新等，见 [`netops/README.md`](netops/README.md) 与 [`HANDOVER.md`](HANDOVER.md)）；
+- 单纯的功能缺失、诊断误判、UI/性能问题或已知限制（例如系统 SSH 仅支持现代算法/密钥、TLS 解密仅限用户提供 keylog 的 TLS 1.2 AES-GCM、SNMP 只读不执行 SET、自动更新仅在显式 `--install` 时执行等，见 [`netops/README.md`](netops/README.md) 与 [`HANDOVER.md`](HANDOVER.md)）；
 - 对**你无权测试**的第三方网络、设备或在线服务的主动扫描/探测；本工具按用户意图向其配置的目标发起只读探测属于预期功能；
 - 社会工程、钓鱼、物理访问、垃圾信息，以及没有安全影响的崩溃。
 
@@ -104,16 +104,18 @@ NetOps 的采集与导出物**可能包含敏感网络数据**，请把它们当
 
 ### SNMP community 与设备凭据
 
-- 当前 SNMP 采集仅支持 **v1/v2c** 的只读 GET / GETNEXT / v2c GETBULK，不支持 SET，也不支持 SNMPv3（会给出明确错误）；
-- **必须显式配置 community**（`snmp_community` / `community`），不再隐式使用默认值 `public`；缺失或为空会在发包前报错；
+- SNMP 采集为**只读**：支持 **v1/v2c/v3** 的 GET / GETNEXT / v2c GETBULK，不支持 SET；
+- v3/USM 支持 noAuthNoPriv / authNoPriv / authPriv，认证 MD5/SHA-1/SHA-2，加密 AES-128/192/256 与 DES-CBC（3DES 非标准，不支持）；生产环境建议使用 authPriv；
+- **v1/v2c 必须显式配置 community**（`snmp_community` / `community`），不再隐式使用默认值 `public`；缺失或为空会在发包前报错；
 - 请使用专用的**只读（RO）community**，按设备/网段区分，避免复用 `public` 或可猜测字符串；
-- community 只存放在你的 `inventory.json` / 配置中（受控的本地文件），不会写入证据（evidence）或错误信息；
-- 如合规要求 SNMPv3，请暂用其他支持 USM 的工具，或关注后续版本。
+- community 与 v3 凭据（`snmp_v3_user` / `snmp_v3_auth_password` / `snmp_v3_priv_password` 等）只存放在你的 `inventory.json` / 配置中（受控的本地文件），请限制文件权限，不要提交或外传；
+- community 与 v3 口令不会写入证据（evidence）或错误信息；
+- 如合规要求其他未支持的协议（如 3DES），请暂用相应工具，或关注后续版本。
 
 ### 下载、安装与签名
 
 - 只从 [GitHub Releases](https://github.com/guoyu901010/NetOps/releases) 获取预构建包，并用 `SHA256SUMS.txt` 核对哈希；
-- 当前 `v0.1.0` 预构建使用**自签开发证书**（`CN=NetOps Local Code Signing`），其他机器默认不信任；
+- 当前 `v0.4.1` 预构建使用**自签开发证书**（`CN=NetOps Local Code Signing`），其他机器默认不信任；
   它仅供内部评估，**不是**公开受信任的发布签名。正式受信任签名（如 SignPath Foundation）仍在准备中，详见 [`packaging/SIGNPATH.md`](packaging/SIGNPATH.md)；
 - 不要通过非官方镜像分发或运行来路不明的「NetOps」二进制；
 - Npcap 不随 NetOps 分发，请从 <https://npcap.com/#download> 安装；其再分发需 Nmap Software LLC 的 OEM 许可；

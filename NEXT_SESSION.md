@@ -1,4 +1,4 @@
-# NetOps 新会话交接（2026-12-23 13:13 Asia/Shanghai）
+# NetOps 新会话交接（2026-12-23 14:24 Asia/Shanghai）
 
 > **新会话先读这一页。** 完整历史在 [HANDOVER.md](HANDOVER.md)（最新 **§32：上下文压缩说明**；§31：v0.4.1、真机后续收尾；§30：真机首轮）。真实设备证据、原始配置与凭据只在 gitignored 的 `artifacts/real-device/` 与 `netops/inventory.json`——**绝不提交/外传**。
 
@@ -9,6 +9,7 @@
 - **测试 / CI**：1257 tests / 48 files；本地 `scripts/ci.ps1` PASS；覆盖率 **83.72% line / 78.78% branch（combined 82.40%）**（16,947 stmts / 2,759 miss；6,150 branches / 1,305 miss）。托管 CI：main `272cf43` → run [51236935097](https://github.com/guoyu901010/NetOps/actions/runs/51236935097) **success**（test + build jobs）；tag `v0.4.1` → run [51237897460](https://github.com/guoyu901010/NetOps/actions/runs/51237897460) **success**。
 - **真机这轮全部收尾**：锐捷 S5750V2-48GT4XS-L / RGOS 11.4(1)B73；只读 SNMP 条目已**写入启动配置**；真实 SNMP `probe_device`/`collect --device --snmp`/`online-batch` 成功；源码 GUI 用真实 Tk 控件链路验收成功；端口 Down 噪声已修。
 - **最新（13:12）无代码/配置改动**：用户问「上下文又自动压缩了？老自动压缩是为什么」；只读查了 DSH 0.3.0-rc.4 文档、profile 与当前 session 日志。记录见 HANDOVER §32：实际发生的是 `compaction/prune`（裁剪旧工具输出），不是摘要式 compaction；触发阈值约 550,464 tokens（1M − 384k maxTokens − 65,536 headroom）。未调整模型/压缩设置；新会话是新上下文，不会继承这份累积。
+- **最新（14:24）文档口径修正 + 全量 CI 复跑（无代码/版本/Release 改动）**：只改 `SECURITY.md`（SNMP 实际支持 v1/v2c/v3 只读 GET/GETNEXT/v2c GETBULK，无 SET；USM noAuthNoPriv/authNoPriv/authPriv，MD5/SHA-1/SHA-2，AES-128/192/256 与 RFC 3414 DES-CBC，3DES 不支持；v3 凭据只存本地、不写 evidence；签名说明 v0.1.0→当前 v0.4.1 自签 pre-release）和 `netops/README.md`（SNMP 速查补 `des`/`des-cbc`，删「DES 暂不支持」），并在 CHANGELOG `[Unreleased]` 记录。`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1` **exit 0 / CI PASSED**：1257 tests passed（coverage 下 95.46s）；coverage **83.72% line（14188/16947）/ 78.78% branch（4845/6150）/ combined 82.40%**；compile、ruff、mypy（3 files）、JSON（12 files）、CLI `--help`、doctor（7 checks，npcap installed）、SBOM（CycloneDX 1.5，23 components）全过。日志在 `artifacts/ci-docs-2026-12-23.log`（gitignored）。详见 HANDOVER §33。
 
 ## 1. v0.4.1 资产（API digest 与本地一致）
 
