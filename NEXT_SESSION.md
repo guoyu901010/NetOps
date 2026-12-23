@@ -5,7 +5,7 @@
 ## 0. 现在状态（2026-12-23 10:45）
 
 - 最新 GitHub Release 仍是 **v0.4.0 pre-release（自签）**，未重建 dist、未升版本、未发新 release、未推送本轮提交。
-- 本轮本地 commit 待回填；工作树如仍有改动先 `git status --short` 确认。上一基线 `c882ddb` 为 handover commit；本地有代码/测试/文档改动（见 §2）。
+- 本轮本地实现 commit **`506da21`**（真机解析修复 + 测试 + 初始文档）；随后仅一个 handover commit。上一基线 `c882ddb`；工作树应干净（`git status --short` 确认）。本地提交，**未 push**。
 - **真机联调首轮已做，且在线 SNMP 采集已打通**：`probe_device` ok、`collect --device --snmp` errors=0、`online-batch` total=1/ok=1。真实设备：锐捷 **S5750V2-48GT4XS-L**，**S5700V2L_RGOS 11.4(1)B73**，本机直连管理面（地址只在本地清单）。
 - **NetOps 自带 SSH 在线路径对该设备不可用**：设备只 offer 旧 KEX（group-exchange-sha1 / group14-sha1 / group1-sha1）+ 仅 `ssh-rsa` **768-bit** 主机密钥；Windows OpenSSH 9.5 先 KEX 不匹配，加 legacy 选项后 `Invalid key length`。设备口令登录 + enable 后 privilege 15；Paramiko 仅交互 shell 可用（无 PTY exec_command 超时）。NetOps 是 `BatchMode=yes` + 私钥 + exec 命令设计，本轮**未改 SSH 传输层**。
 - 已通过本地兼容只读会话 `artifacts/real-device/rgos_session.py` 取真实 `show ...`，**仅用于证据收集**，不是产品代码。该脚本只在进程内注册 legacy KEX/ssh-rsa，口令从环境变量读。

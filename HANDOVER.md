@@ -1015,6 +1015,7 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 
 ### 30.5 验证状态与仍待确认
 
+- 本轮实现 commit `506da21`（真机解析修复 + 测试 + 初版文档，本地未 push）；本 §30 末尾 handover 记录为紧随其后的 docs-only commit，最新 main 以 `git log -1` 为准。
 - 全量：**1256 tests / 48 files OK**（`python -m unittest discover`，1256 在 78s 内通过）。本地 `scripts/ci.ps1` **通过**（ci.log）：compile/ruff/mypy/JSON/coverage/CLI/doctor/SBOM 全 OK；覆盖率 **83.71% line / 78.78% branch / combined 82.40%**（16,934 stmts/2,758 miss；6,144 branches/1,304 miss；`.coverage` 实测）。README 与 netops README 当前态计数/覆盖率已同步；CHANGELOG `[Unreleased]` 已记录 RGOS 实机修复。未重建 dist（仍是已发布 v0.4.0 的构建；本次代码改动未进 release 包），未发布新 release。
 - 已跑 `netstat --top 10 --watch 2 --count 3`（rc=0）和 `doctor`（inventory 检查 ok）。
 - **待用户确认**：(1) 是否把已保留的只读 SNMP community 写入启动配置（当前只 running-config，重启消失；需 `write memory` 才能持久）；(2) 是否要投入解决 NetOps 旧 SSH 兼容（本设备是 768-bit 主机密钥+旧 KEX+口令/交互 shell，建议不要默认改设备）。
