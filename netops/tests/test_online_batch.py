@@ -72,7 +72,7 @@ def _dev_evidence(*, device: str = "SW1", host: str = "192.0.2.10",
             "GigabitEthernet0/0/1": {
                 "name": "GigabitEthernet0/0/1",
                 "kind": "physical",
-                "link_type": "access",
+                "link_type": "trunk" if port_down else "access",
                 "pvid": 10,
                 "allow_pass": [],
                 "stp": None,

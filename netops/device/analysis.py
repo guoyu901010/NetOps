@@ -11,6 +11,37 @@ SEV_ORDER = {"error": 0, "warning": 1, "note": 2}
 SEV_ZH = {"error": "错误", "warning": "警告", "note": "提示"}
 
 
+def split_down_ports(ev: dict) -> tuple[list[str], list[str]]:
+    """Partition PHY/Protocol-down non-shutdown ports into critical and idle candidates.
+
+    A down Trunk/uplink or aggregate port is treated as a critical fault.  Down
+    access or unknown-role ports are likely unused/edge ports: they are still
+    reported as a note but no longer raise the high-confidence "设备端口 Down"
+    diagnosis.  Logical interfaces (VLANIF/Loopback) are not physical ports.
+    """
+    ifaces = ev.get("interfaces") if isinstance(ev.get("interfaces"), dict) else {}
+    critical: list[str] = []
+    idle: list[str] = []
+    for row in ev.get("interface_brief") or []:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "")
+        if not name or str(row.get("phy") or "") != "down" or str(row.get("protocol") or "") != "down":
+            continue
+        info = ifaces.get(name)
+        info = info if isinstance(info, dict) else {}
+        if info.get("shutdown"):
+            continue
+        kind = info.get("kind")
+        if kind not in (None, "physical", "eth-trunk"):
+            continue
+        if kind == "eth-trunk" or info.get("link_type") == "trunk":
+            critical.append(name)
+        else:
+            idle.append(name)
+    return critical, idle
+
+
 def _compact_vlans(vlans: Any) -> str:
     nums = sorted({int(v) for v in (vlans or []) if str(v).isdigit()})
     if not nums:
@@ -138,23 +169,24 @@ def config_problems(ev: dict, decision: dict | None = None) -> list[dict[str, st
                              "detail": "配置为空或无法识别厂家格式，未能解析出任何接口"})
         return problems
 
-    down: list[str] = []
+    critical_down, idle_down = split_down_ports(ev)
     if_errs: list[str] = []
     for row in brief:
         name = row.get("name")
-        phy = str(row.get("phy") or "")
-        proto = str(row.get("protocol") or "")
-        if name in ifaces and ifaces[name].get("shutdown"):
-            continue  # administratively down -> intentional
-        if phy == "down" and proto == "down":
-            down.append(str(name))
         ie, oe = row.get("in_errors"), row.get("out_errors")
         if (isinstance(ie, int) and ie > 0) or (isinstance(oe, int) and oe > 0):
             if_errs.append(f"{name}（入 {ie} / 出 {oe}）")
-    if down:
+    if critical_down:
         problems.append({"severity": "error", "item": "设备端口 Down",
-                         "detail": f"{len(down)} 个物理口 PHY/Protocol down：" + "、".join(down[:20])
-                                   + (" …" if len(down) > 20 else "")})
+                         "detail": f"{len(critical_down)} 个 Trunk/聚合口 PHY/Protocol down："
+                                   + "、".join(critical_down[:20])
+                                   + (" …" if len(critical_down) > 20 else "")})
+    if idle_down:
+        tail = " …" if len(idle_down) > 20 else ""
+        problems.append({"severity": "note", "item": "非关键端口无链路",
+                         "detail": f"{len(idle_down)} 个非 Trunk/角色未知物理口当前无链路"
+                                   "（可能是空闲接入口，不按高优先级故障处理）："
+                                   + "、".join(idle_down[:20]) + tail})
     if if_errs:
         problems.append({"severity": "error", "item": "接口错包/丢包",
                          "detail": f"{len(if_errs)} 个接口存在错包计数：" + "、".join(if_errs[:10])})

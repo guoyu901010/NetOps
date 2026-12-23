@@ -578,11 +578,10 @@ def environment_report(
     return {
         "schema": SCHEMA,
         "generated": _iso_time(now),
-        "version": getattr(_netops, "__version__", "0.4.0"),
+        "version": getattr(_netops, "__version__", "0.4.1"),
         "frozen": is_frozen(),
         "python": sys.version.split()[0],
         "npcap": info,
         "checks": checks,
         "text": checks_text(checks),
     }
-

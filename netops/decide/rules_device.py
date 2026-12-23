@@ -105,19 +105,15 @@ def classify_device(ev: dict[str, Any]) -> Draft:
             return Draft("设备管理面不可达", "high", evidence, {"device": device}, "device")
         return Draft("未知", "low", [f"device: {device} 证据为空"], {}, "device")
 
-    # ---- 1. port down (PHY down, not administratively down) ----
-    down: list[str] = []
-    for row in brief:
-        name = row.get("name")
-        phy = str(row.get("phy") or "")
-        proto = str(row.get("protocol") or "")
-        if name in interfaces and interfaces[name].get("shutdown"):
-            continue  # administratively down -> intentional
-        if phy == "down" and proto == "down":
-            down.append(name)
-    if down:
-        evidence.append(f"device: {len(down)} 个物理口 PHY/Protocol down: {', '.join(down[:8])}")
-        return Draft("设备端口 Down", "high", evidence, {"interfaces": down, "device": device}, "device")
+    # ---- 1. port down (critical uplinks/aggregates only) ----
+    from ..device.analysis import split_down_ports
+
+    critical_down, idle_down = split_down_ports(ev)
+    if critical_down:
+        evidence.append(f"device: {len(critical_down)} 个 Trunk/聚合口 PHY/Protocol down: "
+                        f"{', '.join(critical_down[:8])}")
+        return Draft("设备端口 Down", "high", evidence,
+                     {"interfaces": critical_down, "device": device}, "device")
 
     # ---- 1.5 baseline / intent drift (配置漂移) ----
     intent_text = _intent_config(ev)
@@ -193,6 +189,10 @@ def classify_device(ev: dict[str, Any]) -> Draft:
         )
         return Draft("路由配置缺失", "medium", evidence,
                      {"device": device, "l3_interfaces": len(l3_ifs)}, "device")
+
+    if idle_down:
+        evidence.append(f"device: {len(idle_down)} 个非 Trunk/角色未知物理口当前无链路"
+                        f"（按空闲候选处理，不判高优先级故障）: {', '.join(idle_down[:8])}")
 
     if errors:
         evidence.append(f"device: 采集存在 {len(errors)} 个错误项，结论降级")

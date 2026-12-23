@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-23
+
+> First real-device integration release (Ruijie **S5750V2-48GT4XS-L**, RGOS 11.4(1)B73):
+> real SSH capture drove six parser fixes, live SNMP v2c `collect`/`online-batch`/probe
+> validated the read-only online path, and down-port diagnosis now separates critical
+> Trunk/aggregate faults from likely-idle access ports. Still a self-signed pre-release.
+
 ### Fixed
 
 - **Ruijie RGOS 11.4 real-device parsing** (first real-device integration round, 2026-12-23):
@@ -16,10 +23,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the RGOS `show ip interface brief` two-value format (VLAN/Mgmt rows), the full
   `version S5700V2L_RGOS 11.4(1)B73` string, and global `no spanning-tree` (`stp.mode="disabled"`).
   The disabled-STP state is now shown as a warning/problem and classified as STP risk.
-- Added a sanitized RGOS 11.4 grammar fixture and tests (1256 tests total). Verified against a real
+- Added a sanitized RGOS 11.4 grammar fixture and tests. Verified against a real
   S5750V2-48GT4XS-L: 20 VLANs, 47 access + 5 trunk ports, 5 default-all trunks and 16 brief rows
   now match the device; live SNMP v2c collection, `probe_device` and `online-batch` succeeded
   (dot1qPvid is unavailable on this firmware, so link_type remains a documented warning).
+- **Down-port alert noise**: `split_down_ports` now treats only PHY/Protocol-down Trunk or
+  aggregate ports as high-confidence `设备端口 Down`. Access/unknown-role down ports (and the
+  firmware-unclassified RGOS SNMP ports) stay visible as a `note` (`非关键端口无链路`) instead
+  of raising a high-confidence fault; admin-down logical interfaces remain excluded. Added an
+  SNMP fixture test for both access and unknown-role down ports (1257 tests total).
 
 ## [0.4.0] - 2026-12-22
 
@@ -344,7 +356,8 @@ signature. Source is released under the MIT License.
   version control; SNMP community strings are not written to evidence. The prebuilt packages use a
   self-signed development certificate and must not be presented as publicly trusted releases.
 
-[Unreleased]: https://github.com/guoyu901010/NetOps/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/guoyu901010/NetOps/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/guoyu901010/NetOps/releases/tag/v0.4.1
 [0.4.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.4.0
 [0.3.0]: https://github.com/guoyu901010/NetOps/releases/tag/v0.3.0
 [0.2.1]: https://github.com/guoyu901010/NetOps/releases/tag/v0.2.1

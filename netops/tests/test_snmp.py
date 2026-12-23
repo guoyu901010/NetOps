@@ -2204,21 +2204,45 @@ class CollectSnmpTests(unittest.TestCase):
 
     def test_collect_port_down_evidence_triggers_device_port_down_rule(self):
         columns = _base_columns()
-        columns[OID_IF_OPER_STATUS][2] = vint(2)
+        columns.update(_l2_columns())
+        columns[OID_IF_OPER_STATUS][1] = vint(2)
         ev = _collect(_make_agent(columns=columns))
-        row2 = ev["interface_brief"][1]
-        self.assertEqual((row2["name"], row2["phy"], row2["protocol"]),
-                         ("GigabitEthernet0/0/2", "down", "down"))
-        self.assertFalse(ev["interfaces"]["GigabitEthernet0/0/2"]["shutdown"])
-        self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/2"]["oper_status"], "down")
+        row1 = ev["interface_brief"][0]
+        self.assertEqual((row1["name"], row1["phy"], row1["protocol"]),
+                         ("GigabitEthernet0/0/1", "down", "down"))
+        self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/1"]["link_type"], "trunk")
+        self.assertFalse(ev["interfaces"]["GigabitEthernet0/0/1"]["shutdown"])
+        self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/1"]["oper_status"], "down")
         d = decide(ev, table_path=TABLE)
         self.assertEqual(d["diagnosis"], "设备端口 Down")
         self.assertEqual(d["confidence"], "high")
         self.assertEqual(d["action"], "ACT_PORT_RECOVER")
-        self.assertTrue(any("GigabitEthernet0/0/2" in line for line in d["evidence"]))
+        self.assertTrue(any("GigabitEthernet0/0/1" in line for line in d["evidence"]))
         problems = analysis.config_problems(ev, d)
         self.assertIn("设备端口 Down", [p["item"] for p in problems])
         self.assertIn("设备端口 Down", analysis.config_summary(ev, d))
+
+    def test_collect_access_or_unknown_port_down_is_a_note_not_high_fault(self):
+        for with_l2 in (False, True):
+            with self.subTest(with_l2=with_l2):
+                columns = _base_columns()
+                if with_l2:
+                    columns.update(_l2_columns())
+                columns[OID_IF_OPER_STATUS][2] = vint(2)
+                ev = _collect(_make_agent(columns=columns))
+                if with_l2:
+                    self.assertEqual(ev["interfaces"]["GigabitEthernet0/0/2"]["link_type"], "access")
+                else:
+                    self.assertIsNone(ev["interfaces"]["GigabitEthernet0/0/2"]["link_type"])
+                d = decide(ev, table_path=TABLE)
+                self.assertEqual(d["diagnosis"], "正常")
+                self.assertEqual(d["confidence"], "high")
+                problems = analysis.config_problems(ev, d)
+                self.assertNotIn("设备端口 Down", [p["item"] for p in problems])
+                note = next(p for p in problems if p["item"] == "非关键端口无链路")
+                self.assertEqual(note["severity"], "note")
+                self.assertIn("GigabitEthernet0/0/2", note["detail"])
+                self.assertTrue(any("非 Trunk/角色未知" in line for line in d["evidence"]))
 
     def test_collect_admin_down_excluded_from_port_down_rule(self):
         columns = _base_columns()
@@ -2548,7 +2572,8 @@ class CollectSnmpTests(unittest.TestCase):
 
     def test_collect_evidence_works_with_analysis_helpers(self):
         columns = _base_columns()
-        columns[OID_IF_OPER_STATUS][2] = vint(2)
+        columns.update(_l2_columns())
+        columns[OID_IF_OPER_STATUS][1] = vint(2)
         ev = _collect(_make_agent(columns=columns))
         d = decide(ev, table_path=TABLE)
         overview = dict(analysis.config_overview(ev))
@@ -2558,7 +2583,7 @@ class CollectSnmpTests(unittest.TestCase):
         summary = analysis.config_summary(ev, d)
         self.assertIn("SW-SNMP-01", summary)
         self.assertIn("设备端口 Down", summary)
-        self.assertEqual(analysis.config_compliance(ev), [])
+        self.assertEqual([c["id"] for c in analysis.config_compliance(ev)], ["stp_guard"])
 
 
     # ------------------------------------------------------------------

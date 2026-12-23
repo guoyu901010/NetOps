@@ -10,7 +10,7 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 ## 主要能力
 
 - **一键体检**：网卡、网关、DNS、系统代理、HTTPS/TCP 连通性；给出诊断、置信度、判断依据、处理建议。
-- **设备配置分析**：华为 VRP、H3C Comware、思科 IOS/XE、锐捷 RGOS、中兴 ZXROS、Juniper Junos 离线解析；规划基线漂移（含仅基线 / 仅现网的单侧接口差异）；8 类合规检查（仅建议，不下发）。
+- **设备配置分析**：华为 VRP、H3C Comware、思科 IOS/XE、锐捷 RGOS、中兴 ZXROS、Juniper Junos 离线解析；规划基线漂移（含仅基线 / 仅现网的单侧接口差异）；8 类合规检查（仅建议，不下发）；端口 Down 诊断区分 Trunk/聚合口（高优先级）与非 Trunk/角色未知物理口（提示级，可能是空闲接入口）。
 - **在线只读采集**：SSH（单会话、`display/show`，默认持久 `known_hosts` + `accept-new` 主机密钥校验）与 SNMP v1/v2c/**v3（USM：noAuthNoPriv / authNoPriv / authPriv；MD5/SHA-1/SHA-2 + AES-128/192/256 + DES-CBC；3DES 非标准不适用）**（GET/GETNEXT/GETBULK，自实现 BER；GETBULK tooBig 自适应缩小/回退 GETNEXT；**community 必须显式配置**，无默认 `public`；IPv6 字面量与主机名 AAAA 解析；Q-BRIDGE/BRIDGE-MIB 的 PVID/静态 egress/STP 状态与 link_type 保守推断 best-effort；部分列失败只记 warnings 不降级诊断）；多设备批量并发，整批硬超时 + **单设备超时**、取消/进度、GUI 并发 1..16；GUI「设备清单…」编辑器（写 `inventory.json`）与 SSH/SNMP **连通性测试**。
 - **抓包深挖**：实时抓包（需另装 Npcap）或分析 pcap/pcapng；DNS/TCP 耗时、慢流 Top、TLS 握手失败原因与握手元数据（SNI / 版本 / 密码套件 / 证书元数据；**可选 `--tls-keylog` 解密 TLS 1.2 AES-GCM**，无 keylog 不解密）、专家帧锚点；**会话帧列表**（每会话前 100 帧）与 **TCP 流重组**（乱序/重传/缺口/首段负载/HTTP 请求行）；大文件自动走纯 Python raw 快速路径；慢阈值/raw 阈值可经配置、CLI、GUI 或 API 调整。
 - **修复闭环**：一键复测、撤销上次执行（`rollback`）、诊断包 ZIP（导出自动脱敏；pcap 附件原样，分享前请核对）、执行时间线。
@@ -32,7 +32,7 @@ v0.4.0 资产：`NetOps-v0.4.0-win64.zip`（34,246,198 B / SHA256 `017174c7b37de
 python -m pip install -r requirements-dev.txt
 python -m netops --help                 # CLI
 python -m netops.gui                    # 图形界面
-python -m unittest discover -s netops/tests -t .   # 1256 tests
+python -m unittest discover -s netops/tests -t .   # 1257 tests
 ```
 
 打包/安装器（需 Inno Setup 6.7.3 + `requirements-build.txt`）：
@@ -61,7 +61,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 
 ## 测试与 CI
 
-- 全量：**1256 项测试**（48 个文件），本地 0 fail；覆盖率 **83.71% line / 78.78% branch**（combined 82.40%；16,934 stmts / 2,758 miss，6,144 branches / 1,304 miss）；`fail_under=75`，`.coveragerc` 已启用 `branch=True`。另：`ruff check .`（E9/F）、`mypy`（config/names/trend 3 文件）、CycloneDX 1.5 **SBOM**（`artifacts/sbom.cdx.json`）。
+- 全量：**1257 项测试**（48 个文件），本地 0 fail；覆盖率 **83.72% line / 78.78% branch**（combined 82.40%；16,947 stmts / 2,759 miss，6,150 branches / 1,305 miss）；`fail_under=75`，`.coveragerc` 已启用 `branch=True`。另：`ruff check .`（E9/F）、`mypy`（config/names/trend 3 文件）、CycloneDX 1.5 **SBOM**（`artifacts/sbom.cdx.json`）。
 - 本地：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（compile → JSON 资产 → ruff → mypy → 测试+覆盖率(branch) → SBOM → CLI --help → doctor）。
 - GitHub Actions（`.github/workflows/ci.yml`，`windows-latest` + Python 3.13，Actions Node24）：
   - `Tests and coverage`：快速测试 + 覆盖率；
