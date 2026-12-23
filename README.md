@@ -22,9 +22,9 @@ Windows 桌面网络故障诊断工具：采集**端点 / 网络设备配置 / p
 
 ## 快速开始
 
-预构建见 [GitHub Releases](https://github.com/guoyu901010/NetOps/releases)：最新 [v0.4.0](https://github.com/guoyu901010/NetOps/releases/tag/v0.4.0)（pre-release，自签开发证书，**内部评估用**）。
+预构建见 [GitHub Releases](https://github.com/guoyu901010/NetOps/releases)：最新 [v0.4.1](https://github.com/guoyu901010/NetOps/releases/tag/v0.4.1)（pre-release，自签开发证书，**内部评估用**）。
 
-v0.4.0 资产：`NetOps-v0.4.0-win64.zip`（34,246,198 B / SHA256 `017174c7b37de67577ff25d5e25b84faaa99c43ef4447c70d1eb405565d0ee42`）、`NetOps-Setup.exe`（30,546,264 B / SHA256 `566f3d555d81f58683e1ae7560bbfd4ec9bcc005b8a6c88489198023236aa6b5`）、`SHA256SUMS.txt`、`LICENSE`。
+v0.4.1 资产：`NetOps-v0.4.1-win64.zip`（34,249,239 B / SHA256 `9d7cb4c8265a63208e79037e1e6d96777b81641865593d7ac434b8ced6400c6a`）、`NetOps-Setup.exe`（30,548,040 B / SHA256 `2308b2d521cceaa40dac7794a3b55834440005b76721f1ea5f36e706a16924e0`）、`SHA256SUMS.txt`、`LICENSE`。
 
 环境：Windows 10/11 x64；源码运行需 Python 3.13；实时抓包需自行安装 [Npcap](https://npcap.com/#download)（**不随本程序分发**，再分发需 Nmap 的 OEM 许可）。
 
@@ -40,7 +40,7 @@ python -m unittest discover -s netops/tests -t .   # 1257 tests
 ```powershell
 python -m pip install -r requirements-build.txt
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
-# 产出 dist\NetOps\、dist\NetOps-v0.4.0-win64.zip、dist\NetOps-Setup.exe、dist\SHA256SUMS.txt
+# 产出 dist\NetOps\、dist\NetOps-v0.4.1-win64.zip、dist\NetOps-Setup.exe、dist\SHA256SUMS.txt
 # 也可设置 NETOPS_PY 指定 Python，或 -Python <path>；CI 的 Build and installer job 会自动执行同等构建
 ```
 
@@ -57,7 +57,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 - [`SECURITY.md`](SECURITY.md)：安全策略、私下报告漏洞、敏感数据与 SSH/SNMP 安全建议。
 - [`CHANGELOG.md`](CHANGELOG.md)：版本变更记录（Keep a Changelog）。
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：第三方依赖许可与再分发注意（含 scapy GPL-2.0）。
-- [`NEXT_SESSION.md`](NEXT_SESSION.md)：当前 0.3.0 发布状态与后续事项（维护者交接）。
+- [`NEXT_SESSION.md`](NEXT_SESSION.md)：当前 0.4.1 发布状态与后续事项（维护者交接）。
 
 ## 测试与 CI
 
@@ -73,12 +73,13 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
   - **v0.2.1 发布实跑（2026-12-22）**：发布 commit `741e621` → [run 50960874628](https://github.com/guoyu901010/NetOps/actions/runs/50960874628) **success**；tag `v0.2.1` → [run 50961503554](https://github.com/guoyu901010/NetOps/actions/runs/50961503554) **success**（test job `Ran 877 tests — OK (skipped=4)`、`TOTAL 11871 2251 81%`；build job 含定时脚本的 zip/Setup + 22 项资产测试 OK）。
   - **v0.3.0 发布实跑（2026-12-22）**：发布 commit `fbaf801` → [run 51054945522](https://github.com/guoyu901010/NetOps/actions/runs/51054945522) **success**；tag `v0.3.0` → [run 51055724493](https://github.com/guoyu901010/NetOps/actions/runs/51055724493) **success**（test job `Ran 1104 tests — OK (skipped=4)`、`TOTAL 15058 2590 5354 773 81%`；build 22 项资产测试 OK）。注：首个 release commit `0c9f5d9` 的 hosted test job 因 requirements-dev 缺 cryptography 失败（run 51053856531），`ca28747`/`fbaf801` 修复后绿。
   - **v0.4.0 发布实跑（2026-12-22）**：发布 commit `420f37f` → [run 51070608457](https://github.com/guoyu901010/NetOps/actions/runs/51070608457) **success**；tag `v0.4.0` → [run 51073512787](https://github.com/guoyu901010/NetOps/actions/runs/51073512787) **success**（test job `Ran 1253 tests — OK (skipped=4)`；build 22 项资产测试 OK）。tag 因 github.com 断连改由 GitHub API 创建（annotated tag object `6f517c34…`）。
+  - **v0.4.1 发布实跑（2026-12-23）**：发布 commit `272cf43` → [run 51236935097](https://github.com/guoyu901010/NetOps/actions/runs/51236935097) **success**；tag `v0.4.1` → [run 51237897460](https://github.com/guoyu901010/NetOps/actions/runs/51237897460) **success**（两个 job 均 success）；tag 用 GitHub API 创建（github.com 直连中断，annotated tag `148114215…`）。
   - 分支保护要求上述两个 check 通过（strict）；secret scanning / push protection / Dependabot 已启用；详 [`HANDOVER.md`](HANDOVER.md) §23.10。
 
 ## 代码签名现状（重要）
 
 - 当前 `dist/` 里的预构建（本地生成）使用自签开发证书 `CN=NetOps Local Code Signing` 签名：**本机已导入信任 → Valid**；其它机器默认不信任。内部试用可运行 `dev-signing\install-dev-cert.ps1`。
-- **对外开放的受信任签名**：SignPath Foundation 免费开源签名申请尚未提交（2026-12-22 维护者决定暂缓，见 `packaging/SIGNPATH.md`）；`v0.4.0` pre-release 仍是自签开发证书，请不要把当前构建当作公开受信发布。
+- **对外开放的受信任签名**：SignPath Foundation 免费开源签名申请尚未提交（2026-12-22 维护者决定暂缓，见 `packaging/SIGNPATH.md`）；`v0.4.1` pre-release 仍是自签开发证书，请不要把当前构建当作公开受信发布。
 - 商业/组织受信证书或 SignPath 通过后的重建清单：`packaging/CERTIFICATES.md`。
 
 ## Code signing policy

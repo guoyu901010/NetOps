@@ -1020,3 +1020,48 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 - 已跑 `netstat --top 10 --watch 2 --count 3`（rc=0）和 `doctor`（inventory 检查 ok）。
 - **待用户确认**：(1) 是否把已保留的只读 SNMP community 写入启动配置（当前只 running-config，重启消失；需 `write memory` 才能持久）；(2) 是否要投入解决 NetOps 旧 SSH 兼容（本设备是 768-bit 主机密钥+旧 KEX+口令/交互 shell，建议不要默认改设备）。
 - 本地证据全部在 gitignored `artifacts/real-device/`；**不要提交/外传 `inventory.json`、`snmp-community.secret`、原始 running-config**。公开仓库只放脱敏合成 fixture 与无需秘密的报告。
+
+---
+
+## 31. 2026-12-23 11:35：v0.4.1 pre-release（真机联调后续一次性收尾）
+
+用户对「下一步建议」回复「一次性都做完」。本轮完成：持久化只读 SNMP、端口 Down 噪声调优、源码 GUI 真机验收、PVID 限制复核、v0.4.1 构建发布与文档。
+
+### 31.1 真机 SNMP 持久化（用户已授权保留只读条目）
+
+- 先抓 `show running-config` / `show startup-config` 到 `artifacts/real-device/pre-save/`。写前 diff：除 SNMP 只读条目外，`username` 的 type-7 密文两处本来就不同（原 running 与当前相同、startup 是更早值，属于本轮之前已有漂移）；没有其它差异。已明确向用户报告本建议步骤；「一次性都做完」视为执行 `write memory`。
+- `write memory` → `Building configuration... [OK]`（rc 正常）。写后重抓 running/startup：非空行均 271 行，规范化 body 完全一致，二者各 1 条 `snmp-server community <hidden> ro`。**只读 SNMP 条目现在已持久化到启动配置**。
+- 本地 `netops/inventory.json` 与 `artifacts/real-device/snmp-community.secret` 仍是敏感文件；gitignored，不提交、不外传。重抓证据：`pre-save/`、`post-save/`。
+
+### 31.2 端口 Down 诊断降噪（v0.4.1 代码改动）
+
+- 新增 `netops/device/analysis.py::split_down_ports(ev)`：只把 **Trunk/聚合口** 的 PHY/Protocol down 视为高置信 `设备端口 Down`；access/角色未知的物理 down 归入提示级 `非关键端口无链路`（可能是空闲接入口），logical VLANIF/Loopback 不参与；管理性 shutdown 仍排除。
+- 同步：`config_problems`（error→仅 Trunk；新增 note 项）、`classify_device`（critical 才 high+ACT_PORT_RECOVER；idle 写入 evidence 到正常分支）、tests。旧 fixture 的 `device_port_down` 是 Trunk，仍判 high；SNMP 测试改为 Q-BRIDGE 推断 Trunk 的物理口 down 判 high，并新增 access/unknown-role down 都只提示的测试。1257 tests / 48 files。
+- 真机 SNMP 重新采集（`snmp-real-after-rulefix.json`、`online-batch-after-rulefix.json`）：`errors=0`、`warnings=1`、`ok=1`；诊断从“设备端口 Down high”变为 **接口错包/丢包 medium / ACT_PORT_DIAG**，problems = error `接口错包/丢包`（Gi0/29 in_errors=17）+ note `非关键端口无链路`（25 个：24 个真实 down 物理口 + Mg0）。真机 `show interfaces` 核对 Gi0/29 = 17 input errors / 2 CRC / 12654 dropped，一致。
+- 已知取舍：access 口/无角色端口如果本应在线也会被视为提示级；要更精准需基线/端口规划/“重要口”标记，当前不做猜测。离线配置证据则因 `no spanning-tree` 仍判 STP 配置风险 medium（且亦带 idle note）。
+
+### 31.3 GUI 真机验收（源码版 v0.4.1）
+
+- CUA 的 Windows PowerShell app 访问申请 `APP_ACCESS_TIMED_OUT`（用户未响应审批）；按 skill 不重试该 app。改用 **真实 Tk 控件 + 真实后台线程/主线程轮询** 的源码 GUI 验收脚本 `artifacts/real-device/gui_acceptance.py`（非 mock）：窗口标题 `NetOps 网络诊断助手 v0.4.1（只读）`。
+- 流程：设备页 → 设备清单对话框（1 台，SNMP，表单变量 host/name/community 均加载；`cmb_vendor.get()/cmb_snmp_version.get()` 也分别返回 `ruijie_rgos`/`2c`）→ `btn_test.invoke()` 进入忙碌→完成 `last_probe_result ok=true, kind=snmp, 11ms`，标签显示「成功（SNMP，11 ms）…」→ 关闭对话框 → `online_btn.invoke()` 调真实 `analyze_inventory` → 轮询至完成：进度「已处理 1/1」，信息「在线采集：共 1 台，成功 1，失败 0，正常 0，异常 1」，表格一行，diagnosis `接口错包/丢包`/medium/`ACT_PORT_DIAG`，备注列含 error+note。截图：`gui-01-device-page.png`、`gui-02-inventory-probe.png`、`gui-03-online-batch.png`；结果 `gui-acceptance-result.json`。这是真实源码 GUI 控件链路，**不是鼠标级 CUA 输入**（审批超时背景，需诚实说明）。
+- 细节：`gui-02` 截图中 vendor/snmp_version 的 ttk Combobox 文字似乎空白，但同次读取 `cmb.get()` 确有值，探真机按 SNMP 成功；未定性为功能问题（可能是 ttk 主题/截图捕获时的渲染），若后续做视觉打磨再看。
+
+### 31.4 dot1qPvid 限制复核
+
+- 用真实 inventory 直接 `snmp_get` OID `1.3.6.1.2.1.17.7.1.4.5.1.1.1` / `.1.1.1` 均返回 None，`snmp_walk_column(..., OID_DOT1Q_PVID)` 0 行；确认该 RGOS 11.4 没有可用标准 dot1qPvid（不仅采集器没读）。未改保守 warning/不猜 link_type。
+
+### 31.5 v0.4.1 版本/构建/发布
+
+- 4 个版本源 bump 0.4.0→0.4.1：`netops/__init__.py`、`netops/delivery.py` fallback、`packaging/NetOps.iss`、`packaging/build_cli.ps1` fallback；CHANGELOG 新建 `[0.4.1] - 2026-12-23`（RGOS 解析、down-port 修复，1257 tests）；README/netops README 当前数量/覆盖率更新。
+- 本地 CI（无旧 dist）：**1257 tests OK**；`scripts/ci.ps1` PASS；覆盖率 **83.72% line / 78.78% branch（combined 82.40%）**；16,947 stmts/2,759 miss，6,150 branches/1,305 miss；ruff/mypy/SBOM/doctor 都 OK。**旧 dist（v0.4.0）已移到 `C:\Temp\netops-dist-0.4.0-backup`**（`%TEMP%` 在本机为 C:\Temp）。
+- 代码/发布 commit **`272cf43`**（Release v0.4.1: RGOS 11.4 real-device fixes and down-port tuning）。github.com 直连推失败（Empty reply/connect timeout），使用 `artifacts/real-device/github_api_push.py` 通过 GitHub Git Data API 重放本轮的 506da21 / 812f3f8 / 272cf43（tree/commit SHA 与本地完全一致），更新 refs/heads/main 到 272cf43；origin/main tracking 已同步。API token 仅从 git credential 读取，不落盘。
+- 托管 CI：main `272cf43` run [51236935097](https://github.com/guoyu901010/NetOps/actions/runs/51236935097) **success**（两个 job：Tests and coverage / Build and installer 均 success）；annotated tag `v0.4.1`（tag object `148114215dfc71023b9bf09af879f183c8765e87`）→ run [51237897460](https://github.com/guoyu901010/NetOps/actions/runs/51237897460) **success**。tag 由 API 创建。
+- 构建（从 `272cf43`，`build_dist.ps1`）：zip **34,249,239 B / SHA256 `9d7cb4c8265a63208e79037e1e6d96777b81641865593d7ac434b8ced6400c6a`**（1411 entries）；Setup **30,548,040 B / SHA256 `2308b2d521cceaa40dac7794a3b55834440005b76721f1ea5f36e706a16924e0`**；zip 内 NetOps.exe 8,834,008 B、NetOpsCLI.exe 8,560,264 B；FileVersion **0.4.1.0** / ProductVersion 0.4.1；三 exe（含 Setup）Authenticode **Valid**，自签 `CN=NetOps Local Code Signing`。解压 selftest **8/8**；CLI `--version` → `netops 0.4.1`；silent install rc=0 → installed selftest 8/8 → uninstall rc=0（只余测试自己写的 selftest-installed.json，然后已删除临时目录）。
+- GitHub Release **id 493963638**：<https://github.com/guoyu901010/NetOps/releases/tag/v0.4.1>（pre-release，自签 dev cert，4 资产；API digest 与本地 SHA256 一致；`SHA256SUMS.txt` 175 B、LICENSE 1084 B）。
+- 当前 main 在发布后还有 docs commit（见 `git log -1`）；README 的最新 release/资产/CI 行与 netops README 的 v0.4.1 行已更新。未 push 前曾尝试普通 git push 失败，记录以 API push 成功为准。
+
+### 31.6 仍有限制 / 后续可选
+
+- NetOps 系统 OpenSSH（BatchMode+key）仍不兼容这台 RGOS 11.4（旧 KEX/768-bit host key/口令+交互 shell）；SSH 传输层未改。在线路径已用 SNMP v2c 真机跑通。
+- SNMP dot1qPvid 仍无数据→link_type/pvid None（warning），SNMP 看不到全局 no-spanning-tree 等价语义，SNMP ifName 缩写 Vl/Nu 未映射；不影响本轮发布，但如需在线漂移需补。
+- 真实鼠标级 CUA 验收仍未做（本次 CUA 审批超时；已用真实 Tk 控件+真实后台线程源码版验收替代并记录）。越权凭据/原始配置/private IP 不得进公开 docs。
