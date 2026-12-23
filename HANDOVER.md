@@ -965,7 +965,7 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 
 - 用户问「软件还有修的必要吗」→ lead 复核：v0.4.0 已发；**1253 tests / 48 files** 全绿；main/tag/docs 的 CI 全 success（main 51070608457、tag 51073512787、docs 51075413098）；0 open issue/PR；工作树干净；唯一 Dependabot 是 Pillow 构建期 advisory（无 fix）→ 结论：**没有已知必修项，建议代码冻结**，下一步做真机联调（或按用户指示）。
 - 用户随后要求：「写交接文档 我新开会话继续」。本轮只更新交接文档（NEXT_SESSION.md 顶部新增 §0「新会话从这里开始」；本 §29），不改代码、不重新构建、不重新发布。
-- 状态记录：docs commit `ff65869` → CI run [51075413098](https://github.com/guoyu901010/NetOps/actions/runs/51075413098) **success**；之后又有 docs-only 提交（本 §29），最新 main 以 `git log -1` 为准、其 CI 在 Actions 最新 run。
+- 状态记录：docs commit `ff65869` → CI run [51075413098](https://github.com/guoyu901010/NetOps/actions/runs/51075413098) **success**；handover commit `decc781` → CI run [51216636350](https://github.com/guoyu901010/NetOps/actions/runs/51216636350) **success**（最新 main 以 `git log -1` 为准）。
 - 新会话入口：**`NEXT_SESSION.md`**（已更新到 2026-12-23 09:15，含「真机联调快速开始」）；详细历史：§28（v0.4.0）→ §27（v0.3.0）→ §26（v0.2.1）→ §25 → §24。
 - 真机联调所需条件：真机 + 管理面可达 + 只读 SSH 密钥账号（`BatchMode=yes`，无交互密码）或 SNMP v1/v2c/v3 凭据 + `netops/inventory.json`（GUI「设备清单…」可编辑高级 SNMP/v3 字段并测试连通性）。首轮命令见 NEXT_SESSION §0。
 - 仍待（非阻塞）：真机联调；SignPath（暂缓）；公开受信签名；旧 release 保留；1 个 Pillow advisory；可选边界见 §28.8。

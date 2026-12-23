@@ -5,7 +5,7 @@
 
 ## 0. 新会话从这里开始（2026-12-23 09:15，先读这一节）
 
-- **现在状态**：v0.4.0 已发布（pre-release，自签）；**代码冻结**。`main` = `ff65869`（v0.4.0 的 docs commit；发布 commit `420f37f`）；工作树干净；1253 tests 全绿；CI 全绿（main 51070608457、tag 51073512787、docs 51075413098）；未决 issue/PR = 0；Dependabot 只有 1 个 Pillow（构建期，无 fix）。
+- **现在状态**：v0.4.0 已发布（pre-release，自签）；**代码冻结**。`main` = `decc781`（2026-12-23 handover commit；v0.4.0 发布 commit `420f37f`，前序 docs commit `ff65869`）；工作树干净；1253 tests 全绿；CI 全绿（main 51070608457、tag 51073512787、docs 51075413098、handover 51216636350）；未决 issue/PR = 0；Dependabot 只有 1 个 Pillow（构建期，无 fix）。
 - **上一轮结论**（2026-12-23 09:12）：用户问「软件还有修的必要吗」→ 回复：无已知必修项，建议停止改代码、下一步真机联调 → 用户说「写交接文档 新会话继续」。
 - **新会话建议动作**：
   1. `git log --oneline -3` + `git status` 确认状态（应为 `ff65869` 或其后 docs-only commit，工作树干净）。
@@ -25,7 +25,7 @@
 
 ## 1. 一句话状态
 
-- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。当前 `main` 为 **`ff65869`**（v0.4.0 的 docs commit；v0.4.0 发布 commit 为 `420f37f`）；工作树干净；最新以 `git log -1` 为准。
+- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。当前 `main` 为 **`decc781`**（2026-12-23 handover commit；v0.4.0 发布 commit 为 `420f37f`）；工作树干净；最新以 `git log -1` 为准。
 - **v0.4.0 已发布为 GitHub pre-release**（release id `492925083`；tag `v0.4.0` → `420f37f`）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.4.0>。**自签 dev cert，内部评估用，非公开受信。**
   - `NetOps-v0.4.0-win64.zip` **34,246,198 B** / SHA256 `017174c7b37de67577ff25d5e25b84faaa99c43ef4447c70d1eb405565d0ee42`；zip **1411 entries**
   - `NetOps-Setup.exe` **30,546,264 B** / SHA256 `566f3d555d81f58683e1ae7560bbfd4ec9bcc005b8a6c88489198023236aa6b5`
@@ -33,7 +33,7 @@
   - `NetOps.exe` 8,832,080 / `NetOpsCLI.exe` 8,558,432；FileVersion 0.4.0.0；三 exe Valid；解压 selftest 8/8；`NetOpsCLI --version` = netops 0.4.0；`--help` 含 `netstat` 与 `update --install`。
 - **测试：1253 tests / 48 files**（1104 → 1253，+149；+2 文件：test_netusage.py、test_cli_netstat.py）；覆盖率 **83.69% line / 78.74% branch（combined 82.37%）**（line/branch/combined）。
 - `ruff check .`（E9/F）通过；`mypy`（config.py、device/names.py、trend.py）通过；SBOM 由 CI 上传。
-- 托管 CI：main `420f37f` → [51070608457](https://github.com/guoyu901010/NetOps/actions/runs/51070608457) **success**；tag `v0.4.0` → [51073512787](https://github.com/guoyu901010/NetOps/actions/runs/51073512787) **success**；docs `ff65869` → [51075413098](https://github.com/guoyu901010/NetOps/actions/runs/51075413098) **success**。
+- 托管 CI：main `420f37f` → [51070608457](https://github.com/guoyu901010/NetOps/actions/runs/51070608457) **success**；tag `v0.4.0` → [51073512787](https://github.com/guoyu901010/NetOps/actions/runs/51073512787) **success**；docs `ff65869` → [51075413098](https://github.com/guoyu901010/NetOps/actions/runs/51075413098) **success**；handover `decc781` → [51216636350](https://github.com/guoyu901010/NetOps/actions/runs/51216636350) **success**。
 - **`release.yml` workflow_dispatch 已实跑验证**：run [51062344192](https://github.com/guoyu901010/NetOps/actions/runs/51062344192)（ref v0.3.0，publish=false）→ build success / publish skipped，未创建 Release。
 - 旧 0.3.0 dist 备份：`%TEMP%\netops-dist-0.3.0-backup`。旧 release（v0.1.0/v0.2.0/v0.2.1/v0.3.0）保留。**SignPath 仍暂缓未提交**；真机联调未做；Dependabot 仍 1 个 Pillow advisory（无 fix，构建期）。
 - 安装器 silent 冒烟（v0.4.0）已通过（install rc=0、selftest 8/8、uninstall rc=0 且目录清除）。
