@@ -1,6 +1,6 @@
-# NetOps 新会话交接（2026-12-23 11:40 Asia/Shanghai）
+# NetOps 新会话交接（2026-12-23 13:13 Asia/Shanghai）
 
-> **新会话先读这一页。** 完整历史在 [HANDOVER.md](HANDOVER.md)（最新 **§31：v0.4.1、真机后续收尾**；§30：真机首轮）。真实设备证据、原始配置与凭据只在 gitignored 的 `artifacts/real-device/` 与 `netops/inventory.json`——**绝不提交/外传**。
+> **新会话先读这一页。** 完整历史在 [HANDOVER.md](HANDOVER.md)（最新 **§32：上下文压缩说明**；§31：v0.4.1、真机后续收尾；§30：真机首轮）。真实设备证据、原始配置与凭据只在 gitignored 的 `artifacts/real-device/` 与 `netops/inventory.json`——**绝不提交/外传**。
 
 ## 0. 现在状态
 
@@ -8,6 +8,7 @@
 - 发布后还有 docs/handover commits（**本页所在 commit 为最新 main**，以 `git log -1` 为准；remote main 已更新）。工作树应干净：先 `git status --short`。
 - **测试 / CI**：1257 tests / 48 files；本地 `scripts/ci.ps1` PASS；覆盖率 **83.72% line / 78.78% branch（combined 82.40%）**（16,947 stmts / 2,759 miss；6,150 branches / 1,305 miss）。托管 CI：main `272cf43` → run [51236935097](https://github.com/guoyu901010/NetOps/actions/runs/51236935097) **success**（test + build jobs）；tag `v0.4.1` → run [51237897460](https://github.com/guoyu901010/NetOps/actions/runs/51237897460) **success**。
 - **真机这轮全部收尾**：锐捷 S5750V2-48GT4XS-L / RGOS 11.4(1)B73；只读 SNMP 条目已**写入启动配置**；真实 SNMP `probe_device`/`collect --device --snmp`/`online-batch` 成功；源码 GUI 用真实 Tk 控件链路验收成功；端口 Down 噪声已修。
+- **最新（13:12）无代码/配置改动**：用户问「上下文又自动压缩了？老自动压缩是为什么」；只读查了 DSH 0.3.0-rc.4 文档、profile 与当前 session 日志。记录见 HANDOVER §32：实际发生的是 `compaction/prune`（裁剪旧工具输出），不是摘要式 compaction；触发阈值约 550,464 tokens（1M − 384k maxTokens − 65,536 headroom）。未调整模型/压缩设置；新会话是新上下文，不会继承这份累积。
 
 ## 1. v0.4.1 资产（API digest 与本地一致）
 

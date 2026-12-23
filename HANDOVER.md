@@ -1065,3 +1065,18 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 - NetOps 系统 OpenSSH（BatchMode+key）仍不兼容这台 RGOS 11.4（旧 KEX/768-bit host key/口令+交互 shell）；SSH 传输层未改。在线路径已用 SNMP v2c 真机跑通。
 - SNMP dot1qPvid 仍无数据→link_type/pvid None（warning），SNMP 看不到全局 no-spanning-tree 等价语义，SNMP ifName 缩写 Vl/Nu 未映射；不影响本轮发布，但如需在线漂移需补。
 - 真实鼠标级 CUA 验收仍未做（本次 CUA 审批超时；已用真实 Tk 控件+真实后台线程源码版验收替代并记录）。越权凭据/原始配置/private IP 不得进公开 docs。
+
+---
+
+## 32. 2026-12-23 13:12：对话上下文自动压缩说明（无代码/配置改动）
+
+- 用户反馈「上下文又自动压缩了？老自动压缩 是为什么」。只读检查了 DSH 0.3.0-rc.4 的 compaction 文档/配置与当前会话日志；**未改模型、compaction 或 profile 设置**。
+- 实测配置：`deepseek-v4.1-flash` contextWindow=1,000,000、maxTokens=384,000（profile cordis.patch.yml）；`dsh-compaction-basic` 默认 thresholdRatio=0.8、headroomTokens=65,536。触发阈值 = min(1M×0.8, 1M−384k−65,536) = **550,464 tokens**。
+- 当前 session 日志里的实际事件（不是摘要式 compaction）：
+  - 11:43:45：24 条 `compaction/prune`，shadowedTokenCount 合计 86,076；上一请求 prompt 约 550,089，之后降到约 468,484；
+  - 13:07:00：又有 8 条 `compaction/prune`，合计 35,907；prompt 约 547,791 → 520,484（下一请求 523,004）。
+  - 全程 `compaction/start` / `compaction/summary` / `compaction/end` 均为 0 条。
+- 这是 `dsh-compaction-tool-result-pruner`：只在压力触发后，把 >8,192 字符的旧工具输出裁成 head 4,096 + tail 1,024 + `[... tool result middle pruned ...]`；完整原始结果仍在日志里。修剪后重新计量；若降到阈值下就**跳过 LLM 摘要**——本次属于这种情况，因此聊天里没有摘要 checkpoint，只有旧工具输出被换短。
+- 为什么老触发：此会话三轮大任务累积很长，修剪后 prompt 仍约 52 万，离 550,464 阈值只剩约 3 万；再读几份长输出/多做几次工具调用就又过线。不是故障，是自动兜底在工作。
+- 可选的降频办法（尚未执行）：把该模型 maxTokens 从 384k 降到例如 64k → 阈值变为 min(800k, 1M−64k−65,536=870,464)=**800,000**（代价是单次回复输出上限降低）；或者长任务另开新会话、工具输出节制；不建议 `auto:false`（可能直接 context overflow）。
+- 新会话是全新上下文，不继承本会话的累积；用户已表示「写交接 我新开会话继续」。本轮只改交接文档并 push，不改代码/版本/构建/Release（v0.4.1 状态不变）。
