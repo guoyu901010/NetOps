@@ -47,6 +47,20 @@ class ConfigAnalysisTests(unittest.TestCase):
         self.assertIn("未发现配置问题", summary)
         self.assertIn("正常", summary)
 
+    def test_rgos114_globally_disabled_stp_is_reported(self):
+        ev = _ev("ruijie_rgos114_switch.txt")
+        self.assertEqual(ev["stp"]["mode"], "disabled")
+        self.assertEqual(dict(analysis.config_overview(ev))["STP"], "STP 全局关闭")
+        probs = analysis.config_problems(ev)
+        stp = next((p for p in probs if p["item"] == "STP 配置"), None)
+        self.assertIsNotNone(stp)
+        self.assertEqual(stp["severity"], "warning")
+        self.assertIn("no spanning-tree", stp["detail"])
+        self.assertEqual(decide(ev, table_path=TABLE)["diagnosis"], "STP 配置风险")
+        checks = {row[0]: row for row in presenters.device_check_rows(ev)}
+        self.assertEqual(checks["STP 配置"][1], "警告")
+        self.assertIn("全局关闭 STP", checks["STP 配置"][2])
+
     def test_problems_router_missing_route(self):
         probs = analysis.config_problems(_ev("cisco_router_no_default.txt"))
         self.assertTrue(any(p["item"] == "路由配置" and p["severity"] == "error" for p in probs))

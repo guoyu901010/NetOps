@@ -1,88 +1,64 @@
-# NetOps 新会话交接（2026-12-23 09:15 Asia/Shanghai）
+# NetOps 新会话交接（2026-12-23 10:45 Asia/Shanghai）
 
-> **新会话先读这一页。** 完整历史在 [HANDOVER.md](HANDOVER.md)（最新 **§28：v0.4.0 pre-release**；§27：v0.3.0；§26：v0.2.1；§25：…）。SignPath 申请草稿在 [packaging/SIGNPATH.md](packaging/SIGNPATH.md)。
-> 用户轨迹：SignPath 暂缓、LICENSE © 2026 NetOps、真机联调留最后；「开始」→「继续」→「一次性都做完」→「真机联调放最后 还有什么要优化的 一次性优化完」→ 本轮 v0.4.0（§28）。
+> **新会话先读这一页。** 完整历史在 [HANDOVER.md](HANDOVER.md)，最新 **§30：首轮真机联调（锐捷 RGOS 11.4）**；§29 是上一轮交接。真实设备证据、原始配置与凭据只在 gitignored 的 `artifacts/real-device/` 与 `netops/inventory.json`——**绝不提交/外传**。
 
-## 0. 新会话从这里开始（2026-12-23 09:15，先读这一节）
+## 0. 现在状态（2026-12-23 10:45）
 
-- **现在状态**：v0.4.0 已发布（pre-release，自签）；**代码冻结**。`main` = `decc781`（2026-12-23 handover commit；v0.4.0 发布 commit `420f37f`，前序 docs commit `ff65869`）；工作树干净；1253 tests 全绿；CI 全绿（main 51070608457、tag 51073512787、docs 51075413098、handover 51216636350）；未决 issue/PR = 0；Dependabot 只有 1 个 Pillow（构建期，无 fix）。
-- **上一轮结论**（2026-12-23 09:12）：用户问「软件还有修的必要吗」→ 回复：无已知必修项，建议停止改代码、下一步真机联调 → 用户说「写交接文档 新会话继续」。
-- **新会话建议动作**：
-  1. `git log --oneline -3` + `git status` 确认状态（应为 `ff65869` 或其后 docs-only commit，工作树干净）。
-  2. **不要**在没有新证据时继续堆功能；先问用户这轮要做什么（默认：真机联调）。
-  3. 若做真机联调：先向用户要 **设备厂家/型号/OS 版本、管理 IP、只读 SSH 密钥账号（BatchMode，无交互密码）或 SNMP v1/v2c/v3 凭据、本机是否可达**；用 GUI「设备清单…」或 `netops/inventory.json` 填清单。
-  4. 真机首轮命令见下面「真机联调快速开始」。
-- **真机联调快速开始**（源码在仓库根；打包版把 `python -m netops` 换成 `NetOpsCLI.exe`；打包版 inventory 在程序目录 `netops\inventory.json`）：
-  ```powershell
-  python -m netops doctor --out artifacts\doctor.json
-  python -m netops collect --device --device-index 1 --out artifacts\ssh-evidence.json
-  python -m netops collect --device --snmp --device-index 1 --snmp-version 3 --out artifacts\snmp-evidence.json
-  python -m netops online-batch --workers 2 --timeout 15 --device-timeout 60 --out artifacts\online-batch.json
-  python -m netops netstat --top 10 --watch 2 --count 3
-  ```
-  GUI：设备页「设备清单…」→「测试连通性」→「在线采集全部设备」。验收看 `errors`/`warnings`、`meta.collector`、`interfaces`/`version`/`stp`/`vlans`/`link_type` 是否与设备实际一致；发现解析差异再按厂家模块补规则 + fixture。
-- **若用户要更多功能**：现有 backlog 只剩可选边界（§2.3 / §4）；先确认值不值得做。
+- 最新 GitHub Release 仍是 **v0.4.0 pre-release（自签）**，未重建 dist、未升版本、未发新 release、未推送本轮提交。
+- 本轮本地 commit 待回填；工作树如仍有改动先 `git status --short` 确认。上一基线 `c882ddb` 为 handover commit；本地有代码/测试/文档改动（见 §2）。
+- **真机联调首轮已做，且在线 SNMP 采集已打通**：`probe_device` ok、`collect --device --snmp` errors=0、`online-batch` total=1/ok=1。真实设备：锐捷 **S5750V2-48GT4XS-L**，**S5700V2L_RGOS 11.4(1)B73**，本机直连管理面（地址只在本地清单）。
+- **NetOps 自带 SSH 在线路径对该设备不可用**：设备只 offer 旧 KEX（group-exchange-sha1 / group14-sha1 / group1-sha1）+ 仅 `ssh-rsa` **768-bit** 主机密钥；Windows OpenSSH 9.5 先 KEX 不匹配，加 legacy 选项后 `Invalid key length`。设备口令登录 + enable 后 privilege 15；Paramiko 仅交互 shell 可用（无 PTY exec_command 超时）。NetOps 是 `BatchMode=yes` + 私钥 + exec 命令设计，本轮**未改 SSH 传输层**。
+- 已通过本地兼容只读会话 `artifacts/real-device/rgos_session.py` 取真实 `show ...`，**仅用于证据收集**，不是产品代码。该脚本只在进程内注册 legacy KEX/ssh-rsa，口令从环境变量读。
 
-## 1. 一句话状态
+## 1. 真机在线 SNMP（已成功，下一步先看这里）
 
-- 仓库：公开 MIT，<https://github.com/guoyu901010/NetOps>。当前 `main` 为 **`decc781`**（2026-12-23 handover commit；v0.4.0 发布 commit 为 `420f37f`）；工作树干净；最新以 `git log -1` 为准。
-- **v0.4.0 已发布为 GitHub pre-release**（release id `492925083`；tag `v0.4.0` → `420f37f`）：<https://github.com/guoyu901010/NetOps/releases/tag/v0.4.0>。**自签 dev cert，内部评估用，非公开受信。**
-  - `NetOps-v0.4.0-win64.zip` **34,246,198 B** / SHA256 `017174c7b37de67577ff25d5e25b84faaa99c43ef4447c70d1eb405565d0ee42`；zip **1411 entries**
-  - `NetOps-Setup.exe` **30,546,264 B** / SHA256 `566f3d555d81f58683e1ae7560bbfd4ec9bcc005b8a6c88489198023236aa6b5`
-  - `SHA256SUMS.txt` 175 B；`LICENSE` 1,084 B
-  - `NetOps.exe` 8,832,080 / `NetOpsCLI.exe` 8,558,432；FileVersion 0.4.0.0；三 exe Valid；解压 selftest 8/8；`NetOpsCLI --version` = netops 0.4.0；`--help` 含 `netstat` 与 `update --install`。
-- **测试：1253 tests / 48 files**（1104 → 1253，+149；+2 文件：test_netusage.py、test_cli_netstat.py）；覆盖率 **83.69% line / 78.74% branch（combined 82.37%）**（line/branch/combined）。
-- `ruff check .`（E9/F）通过；`mypy`（config.py、device/names.py、trend.py）通过；SBOM 由 CI 上传。
-- 托管 CI：main `420f37f` → [51070608457](https://github.com/guoyu901010/NetOps/actions/runs/51070608457) **success**；tag `v0.4.0` → [51073512787](https://github.com/guoyu901010/NetOps/actions/runs/51073512787) **success**；docs `ff65869` → [51075413098](https://github.com/guoyu901010/NetOps/actions/runs/51075413098) **success**；handover `decc781` → [51216636350](https://github.com/guoyu901010/NetOps/actions/runs/51216636350) **success**。
-- **`release.yml` workflow_dispatch 已实跑验证**：run [51062344192](https://github.com/guoyu901010/NetOps/actions/runs/51062344192)（ref v0.3.0，publish=false）→ build success / publish skipped，未创建 Release。
-- 旧 0.3.0 dist 备份：`%TEMP%\netops-dist-0.3.0-backup`。旧 release（v0.1.0/v0.2.0/v0.2.1/v0.3.0）保留。**SignPath 仍暂缓未提交**；真机联调未做；Dependabot 仍 1 个 Pillow advisory（无 fix，构建期）。
-- 安装器 silent 冒烟（v0.4.0）已通过（install rc=0、selftest 8/8、uninstall rc=0 且目录清除）。
+- `netops/inventory.json`（已被 `.gitignore`）现在有 1 台真机：vendor `ruijie_rgos`, protocol `snmp`, `snmp_version=2c`, `snmp_port=161`, timeout 2.0/retries 1/bulk 16，**随机生成的只读 community**。community 仅在本机 `netops/inventory.json` 和 `artifacts/real-device/snmp-community.secret`；**不要打印/提交**。
+- 该只读 community 是用户明确授权后添加的：设备 running-config 有 1 条 `snmp-server community <hidden> ro`。**未执行 write memory，未写入 startup-config**（重启会消失）。下一会话先向用户确认是否要保存到启动配置；不要擅自 `write memory`。
+- 已验证命令/结果：
+  - `probe_device(inv["devices"][0])` → ok=true, kind=snmp, ~25 ms，detail 返回锐捷 sysDescr。证据 `artifacts/real-device/snmp-probe-real.json`。
+  - `python -m netops collect --device --snmp --inventory netops\inventory.json --out artifacts\real-device\snmp-real-baseline.json` → meta.collector=snmp/mode=online；errors=[]；warnings 1 条；vlans=20；interfaces=69；interface_brief=69。
+  - `python -m netops online-batch --inventory netops\inventory.json --workers 2 --timeout 15 --device-timeout 60 --out artifacts\real-device\online-batch-real.json` → total 1、ok 1、failed 0；collector snmp；diagnosis=设备端口 Down high。
+- **SNMP 已知限制（真实设备发现，未修）**：RGOS 11.4 的 `dot1qPvid` 无有效数据；尽管静态 egress/untagged 表取到了，代码按设计保守不推断，因此 69 个接口 `link_type` 全为 None、`pvid` 全为 None，`overview` 显示 0 Trunk/0 Access。warning 明确记录：`dot1qPvid 无有效数据...无法推断 link_type；接口 link_type 保持 None`。IF-MIB 状态、速率、错误计数仍准确：52/52 物理口 up/down 与 `show interfaces status` 一致（up 28/down 24），速率一致，Gi0/29 in_errors=17/out_discards=12654 与 `show interfaces` 原文一致。
+- SNMP 证据的 25 个 down = 24 个实际 down 物理口 + Mg0（Mgmt0 真实 down/down）；`online-batch` 因此给“设备端口 Down” high，并带“接口错包/丢包”。这些是真实状态；很多下联口可能只是空闲，是否算故障需人工判断（规则可能过告警）。
+- SNMP 接口名是 `ifName` 缩写（Gi0/1、Te0/49、Vl2、Mg0、Nu0）且 collector 全置 `kind=physical`；`canonical_ifname` 还没映射 `Vl`/`Nu`，后续若做 SNMP↔配置比较需补。SNMP 的 `stp.disabled_ports` 为空，看不到全局 `no spanning-tree`（IF/Q-BRIDGE MIB 无此语义）。
 
-## 2. 待确认 / 待办
+## 2. 本轮代码/测试改动（本地已通过 CI）
 
-1. **真机联调**（用户说放最后）：需真机 + 管理面可达 + 只读 SSH 密钥账号或 SNMP v1/v2c/v3 凭据 + `netops/inventory.json`（GUI 设备清单编辑器已支持 SNMP 高级/v3 字段与连通性测试）。
-2. **SignPath（暂缓）**：README "Code signing policy" 已就绪；恢复时按 packaging/SIGNPATH.md 办。
-3. 无其它已列 backlog。可选：旧 release 清理（未做，保留历史）；真实鼠标级 GUI 验收（Tk+CUA 限制）；TLS 1.3 keylog 解密 / ChaCha20 / CBC；每进程吞吐在支持 eStats 的机器上才有；SNMPv3 3DES（非标准）；Q-BRIDGE 动态表/link_type 更精细。
-4. 1 个 Pillow advisory。
+- 修改：`netops/device/cisco_ios.py`（RGOS 共用 Cisco-like parser）、`netops/device/analysis.py`、`netops/decide/rules_device.py`、`netops/gui/presenters.py`、`netops/tests/test_device_vendors.py`、`netops/tests/test_config_analysis.py`、`netops/tests/test_baselines.py`（fixture count 12→13）、新增 `netops/tests/fixtures/vendor_configs/ruijie_rgos114_switch.txt`（脱敏合成 fixture）。
+- 修复 5+1 个真实差异（修复前→后）：
+  1. `vlan range ...` 识别：VLAN 0→20，与 `show vlan` 完全一致；
+  2. 仅 `switchport access vlan N` 省略 `mode access`：access 0→47，trunk 5 保持；52 物理口角色 0 差异；access pvid 47/47 一致；
+  3. 无显式 allowed 的 `switchport mode trunk`：默认 `allow_pass=['all']`（5/5 trunk），不再误报缺 allow-pass；
+  4. 版本取整行：`S5700V2L_RGOS`→`S5700V2L_RGOS 11.4(1)B73`；
+  5. RGOS `show ip interface brief` 5 列（PRI/SEC/Status/Protocol）解析：0→16 行；
+  6. `no spanning-tree` → `stp.mode='disabled'`，并在 overview/problems/presenter/decide 中提示“STP 全局关闭/配置风险”。
+- 测试：**1256 tests / 48 files 全绿**；本地 `scripts/ci.ps1` **通过**（compile/ruff/mypy/JSON/coverage/CLI/doctor/SBOM）；覆盖率 **83.71% line / 78.78% branch（combined 82.40%）**，16,934 stmts / 2,758 miss，6,144 branches / 1,304 miss。`README.md` 与 `netops/README.md` 当前态计数/覆盖率已同步；`CHANGELOG.md` 的 `[Unreleased]` 已记录；`HANDOVER.md §30` 详细记录。
+- 未重新构建 dist/未发布新版本。pyinstaller 包仍是 v0.4.0 的旧产物，不含本轮 parser 修复。
 
-## 3. 本轮（v0.4.0，真机前的最后打磨）做了什么 — 摘要
+## 3. 下一步建议 / 待确认
 
-Lead + 5 teammate（snmp-pro/snmp、inv-gui、pcap-pro、ops-cli、net-probe）完成 task-10..14；详见 HANDOVER §28：
-- **SNMP**：SNMPv3 DES-CBC（RFC 3414：des/des-cbc；3DES 拒绝；pre-IV/salt/IV/padding、authPriv DES 全测试）；Q-BRIDGE link_type 保守推断（新增 untagged 表；access/trunk/None 规则）。
-- **GUI**：设备清单新增 SNMP 高级字段（version/timeout/retries/bulk_size + v3 user/auth/priv/context；动态启用、空值不写、v3 降级丢弃、别名回填）；「检查更新…」改 是=下载+校验+启动安装器 / 否=打开 Release / 取消。
-- **TLS（pcap）**：`tls.certificates`（≤8 叶优先）、`certificate_count`、`certificate_expired`；`analyze_pcap(..., tls_keylog=path)` + CLI `analyze-pcap --tls-keylog PATH`/`run --tls-keylog` 解密 TLS1.2 AES-GCM → `tls.decrypted_flows`、`tls.http_requests`、`tls.keylog_used`、`tls.keylog_note`（TLS1.3/ChaCha20/CBC 不支持；无 keylog 不解密）。
-- **update**：`update --install [--silent]` + `prepare_installer`/`launch_installer`/`install_update`（下载 Setup、sha256 校验、启动安装器；仅显式 --install）。
-- **netstat/吞吐**：新 `netops/netusage.py`（GetExtendedTcpTable IPv4+IPv6、进程名、GetIfTable2 系统吞吐、GetPerTcpConnectionEStats 严格 sanity 门）；CLI `netops netstat [--top] [--watch 秒] [--count] [--connections] [--json] [--out]`；Web `/api/netstat?top=10`。**本机 eStats 不支持（返回垃圾被拒）→ 只显示连接数+系统级吞吐并提示**。
+1. **先问用户**：SNMP 只读条目目前只运行配置有效，是否执行 `write memory` 持久化？用户之前只授权“临时添加只读 community、测完保留”，未单独授权保存启动配置。
+2. 如需验证 GUI：`netops/inventory.json` 已是真机 SNMP 清单；可让用户打开设备页→「设备清单…」→「测试连通性」/「在线采集全部设备」。底层 `probe_device` 与 `online-batch` 已实测成功；本轮未做真实鼠标点击级 GUI（README 既有 Tk/CUA 限制）。
+3. 若继续优化 SNMP `link_type`：需解决 RGOS dot1qPvid 缺失（查 vendor MIB），或在用户同意下重新评估“基于 untagged/egress 的启发式推断”；不要偷偷把保守 warning 改成猜测。
+4. SSH 在线支持是更大改动（旧 KEX + 768-bit host key + 口令/enable + 交互 shell；NetOps 当前 BatchMode 密钥 + exec 设计）。未做；如要做先和用户确认范围与设备改动风险（不建议默认改固件/SSH）。
+5. 本轮提交只在本地（未 push）；后续如要发布，按旧流程跑 CI→重建→tag→Release，先同步版本/覆盖率/资产等文档。
 
-## 4. 未做 / 已知限制（不要误称已完成）
+## 4. 关键文件/环境/证据
 
-- 真机联调未做（所有网络路径 mock/合成 agent）。
-- TLS 解密仅 user SSLKEYLOGFILE 的 TLS1.2 AES-GCM；TLS1.3/ChaCha20/CBC/重协商不支持；证书不验签/不查吊销/不校验主机名；无 keylog 不解密。
-- 按进程吞吐仅当系统 GetPerTcpConnectionEStats 可用且通过 sanity；本机不可用，只显示连接数+系统级吞吐。
-- SNMPv3 DES 已支持；3DES 非标准不支持；Q-BRIDGE link_type 仅静态表（access+voice VLAN 可能判 trunk）。
-- 自动更新需显式 `--install`/GUI「是」；启动安装器后不等待/不确认结果（可触发 UAC）；无静默自动更新/自替换。
-- 旧 release 未清；SignPath 暂缓；真实鼠标级 GUI 验收未做；1 个 Pillow advisory；`test_gui_split` 115 方法。
+- 工作目录 `C:\Users\guoyu\lobsterai\NetOps`；Python 3.13。全量测试 `python -m unittest discover -s netops/tests -t .`（~78s，1256 项）；本地 CI `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（本轮 107s 测试 + 约 4–5 分）。
+- 本地真机证据（**全部 gitignored**）：`artifacts/real-device/integration-report.md`（详细）、`real-device-verification.json`、`offline-parsed.json`（修复前）/`offline-parsed-final.json`（修复后）、`run2/`（真机 show 输出）、`snmp-real-baseline.json`、`online-batch-real.json`、`snmp-probe-real.json`、`04-show-running-config.raw.txt`、`rgos_session.py`、`snmp-community.secret`、`ci.log`；`artifacts/coverage.json`。
+- 本地 secrets：`netops/inventory.json`（含 community）与 `artifacts/real-device/snmp-community.secret`；`.gitignore` 已排除 `netops/inventory.json` 与整个 `artifacts/`。**不要把真实 raw running-config/凭据粘进跟踪的文档/fixture**。
+- 本轮 `netops doctor` 7 项中 inventory 已 ok；`netstat --top 10 --watch 2 --count 3` rc=0（本机 eStats 仍不支持，仅系统吞吐）。
 
-## 5. 关键文件 / 命令 / 环境
+## 5. 本轮踩坑（务必避免）
 
-- 工作目录：`C:\Users\guoyu\lobsterai\NetOps`；Python 3.13：`C:\Users\guoyu\AppData\Local\Programs\Python\Python313\python.exe`。已装 coverage 7.18.0 / PyYAML 6.0.5 / Pillow 13.0.0 / scapy 2.8.0 / pywin32 312 / ruff 0.17.5 / mypy 1.20.2 / cryptography 50.0.2。
-- 全量测试：`python -m unittest discover -s netops/tests -t .`（~77 s 无覆盖率；1253 项）；本地 CI：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（~4–5 min）。
-- 重建：`pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1`（~5–6 min）；版本变化前先移走旧 dist（本轮 `Move-Item dist %TEMP%\netops-dist-0.3.0-backup`）。
-- 修改 GUI 方法：同步 `netops/tests/test_gui_split.py::EXPECTED_METHODS`（**115**）与 `netops/tests/fixtures/gui_split_baseline.json`（`hashlib.sha256(ast.dump(node).encode())`）。本轮改 `SettingsMixin._build_settings`/`_check_update`。
-- 本轮新增/改：`netops/netusage.py`、`netops/tests/test_netusage.py`、`netops/tests/test_cli_netstat.py`、`netops/pcap/streams.py`（TLS 证书/keylog）、`netops/gui/inventory_dialog.py`（SNMP 高级字段）、`netops/update.py`（--install）、`netops/webui.py`（/api/netstat）、`netops/cli.py`（netstat + --tls-keylog + update --install）。
-- GitHub：无 gh CLI；token 用 GCM `git credential fill`；账号 `guoyu901010`。**本地 git 代理 127.0.0.1:7890 常挂：push/fetch 用 `git -c http.proxy= -c https.proxy= ...`；网络抖动时重试即可**。本轮 docs commit 曾因 github.com 断连改走 GitHub Git Data API（blobs/trees/commits/PATCH ref）再 `git fetch origin main && git reset --hard origin/main`。
-- 分支保护：required checks `Tests and coverage (Windows, Python 3.13)`、`Build and installer (Windows, Python 3.13)`（strict；enforce_admins=false）。流程：push main → 等 CI → tag → 等 tag CI → Release（本地 dev-signed 产物 + API 上传）。
+- **RGOS `?` help 会回放执行当前行**：若行已完整（如 `snmp-server community X ?`）会真的应用配置！曾因此误加 `snmp-server community PLACEHOLDER`，立即 `no snmp-server community PLACEHOLDER` 清掉。以后查 `?` 只能在命令明显不完整时用；改配置必须一条条明确、验证、可回滚。
+- 用长命令（尤其密文 token）时终端回显会折行/插 prompt，不要只靠 prompt 正则提前结束；关键配置命令后应空闲读取并把回显去掉再判断，最后**另开只读会话 `show running-config` 复核**。终端默认 pager 在命令输出中会 `--More--`；应先在 exec 模式 `terminal length 0`。`terminal width 0` 会让输出排版变怪，不要当通用解法。
+- 不要用 type-7 密文去 `no snmp-server community 7 <cipher> ro`，实测无效；用原文/`PLACEHOLDER` 这种已知明文才能匹配删除。本次最终社区明文已保存在被忽略的 secret 文件；以后若需删除可直接读它。
+- `no spanning-tree` 是 RGOS**全局关闭**，解析到 `stp.mode='disabled'`；不要把 per-port disabled_ports 的旧语义混淆。
+- NetOps 的 SSH `rc=255` 为空 stderr 是因为 `LogLevel=ERROR`  suppresses 了错误；排障用系统 `ssh -vvv` 或兼容脚本。
+- 真实配置的 GBK 中文：`_read_text` 会自动 gb18030 回退（读取原 GBK 导出即可）；如果先把 raw 用 UTF-8 有损解码再喂，会含 �（本轮早期快照即为有损，后来用 GB18030 导出纠正）。
 
-## 6. 本轮踩坑（避免重复）
+## 6. 可直接对用户说的简短结论
 
-- **本地有 cryptography（build 依赖）而 CI test job 只装 requirements-dev** → v0.3.0 首轮 hosted 失败；已把 `cryptography==50.0.2` 加进 requirements-dev。任何测试 import 的新包都必须加到 requirements-dev。
-- **CRLF 文本 replace 坑**：requirements-dev.txt/test_engineering_assets.py 是 CRLF；用 `\n` 的 `str.replace` 不命中（v0.3.0 `ca28747` 只提交 README 行，真正依赖在 `fbaf801`）。先 normalize 或用 `\r?\n`。
-- **构建与 ci.ps1 别并发**；build 前移走旧 dist；build 会先跑全量测试（dist 缺失 → 4 skip），构建后 ci.ps1 0 skip。
-- 本轮全量测试时间：无覆盖率 ~77s，ci.ps1 带覆盖率 ~4–5min。新增 pcap 证书/keylog 测试较重。
-- `test_gui_split` 基线本轮只需更新 SettingsMixin 两个方法（`_build_settings`、`_check_update`）；inv-gui 改的是 inventory_dialog（不在冻结列表）。
-- `netusage.snapshot()` 的 connections 是全量（不随 top 截断）；左右 CLI 输出 `--top` 只影响 processes。
-- github.com 直连时常断（connect timeout/reset）；api.github.com 正常；可重试或 Git Data API 兜底。
-
-## 7. 可直接对用户说的确认语
-
-「v0.4.0 pre-release 已发（tag + Release，哈希/CI 绿；selftest 8/8；安装器 silent 冒烟通过；release.yml workflow_dispatch 已实跑通过）。本轮做了：SNMPv3 DES-CBC、Q-BRIDGE link_type、TLS 证书元数据 + 可选 SSLKEYLOGFILE TLS1.2 解密、按进程连接/系统吞吐 netstat、update --install、GUI 设备清单 SNMP 高级字段、检查更新一键下载安装；1253 测试全绿。没做的：真机联调、TLS1.3/ChaCha20 解密、每进程吞吐本机不支持（仅系统级）、签名仍自签；旧版本保留。」
+「真机联调已开始：锐捷 S5750V2-48GT4XS-L / RGOS 11.4(1)B73 已直连成功。NetOps 现有 SSH 客户端对它不兼容（旧 KEX、768-bit 主机密钥、口令+交互 shell），但已在你授权后新增一条只读 SNMP community，并用 NetOps 自带 `collect --device --snmp` / `online-batch` 真实采集成功。真实配置发现的 5+1 类解析差异已修复：VLAN 20 个、Access 47/Trunk 5、默认全放通 trunk、RGOS brief 16 行、完整版本号、全局 STP 关闭，1256 tests 全绿、本地 CI 通过。SNMP 目前取不到 PVID（有 warning，link_type 不推断），且只读 community 只在 running-config，未保存启动配置。是否保存到启动配置待你确认。」

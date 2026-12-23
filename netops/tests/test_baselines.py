@@ -373,7 +373,7 @@ class SelectBaselineTests(unittest.TestCase):
 
     def test_every_fixture_selects_itself_from_directory(self):
         fixtures = sorted(VC.glob("*.txt"))
-        self.assertEqual(len(fixtures), 12)
+        self.assertEqual(len(fixtures), 13)
         for p in fixtures:
             with self.subTest(name=p.name):
                 chosen, info = baselines.select_baseline(
@@ -396,7 +396,7 @@ class SelectBaselineTests(unittest.TestCase):
             set(info.keys()),
             {"candidates", "paths", "matched_by", "reason", "actual_device", "actual_vendor"},
         )
-        self.assertEqual(info["candidates"], 12)
+        self.assertEqual(info["candidates"], 13)
         self.assertEqual(info["paths"], [str(p) for p in sorted(VC.glob("*.txt"))])
         self.assertEqual(info["matched_by"], "device")
         self.assertEqual(info["actual_device"], "R-EDGE-01")
@@ -580,4 +580,3 @@ def _h3c(hostname: str) -> str:
 
 if __name__ == "__main__":
     unittest.main()
-

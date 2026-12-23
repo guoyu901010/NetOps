@@ -1,0 +1,32 @@
+! Synthetic, sanitized fixture reproducing the RGOS 11.4 running-config
+! grammar observed on a real S5750V2-48GT4XS-L (2026-12-23 real-device test).
+version S5700V2L_RGOS 11.4(1)B73
+!
+hostname RG-SW-RGOS114
+!
+no spanning-tree
+!
+vlan range 1-2,10,20-21,222,4000,4093-4094
+!
+interface GigabitEthernet 0/1
+ switchport mode trunk
+!
+interface GigabitEthernet 0/2
+ switchport access vlan 10
+!
+interface GigabitEthernet 0/3
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+!
+interface TenGigabitEthernet 0/49
+ switchport mode trunk
+!
+interface VLAN 2
+ ip address 198.51.100.2 255.255.255.252
+!
+interface VLAN 222
+ ip address 198.51.100.6 255.255.255.240
+!
+interface Mgmt 0
+!
+end

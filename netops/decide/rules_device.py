@@ -159,6 +159,10 @@ def classify_device(ev: dict[str, Any]) -> Draft:
 
     # ---- 3. stp risk ----
     disabled = stp.get("disabled_ports") or []
+    if stp.get("mode") == "disabled":
+        evidence.append("device: 全局关闭 STP（no spanning-tree）")
+        return Draft("STP 配置风险", "medium", evidence,
+                     {"device": device}, "device")
     if disabled:
         evidence.append(f"device: {len(disabled)} 个物理口 stp disable: {', '.join(disabled[:8])}")
         return Draft("STP 配置风险", "medium", evidence,

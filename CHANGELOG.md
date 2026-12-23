@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Ruijie RGOS 11.4 real-device parsing** (first real-device integration round, 2026-12-23):
+  recognize the compact `vlan range ...` VLAN database, implicit access ports that only print
+  `switchport access vlan N`, bare `switchport mode trunk` (default allow-all → `["all"]`),
+  the RGOS `show ip interface brief` two-value format (VLAN/Mgmt rows), the full
+  `version S5700V2L_RGOS 11.4(1)B73` string, and global `no spanning-tree` (`stp.mode="disabled"`).
+  The disabled-STP state is now shown as a warning/problem and classified as STP risk.
+- Added a sanitized RGOS 11.4 grammar fixture and tests (1256 tests total). Verified against a real
+  S5750V2-48GT4XS-L: 20 VLANs, 47 access + 5 trunk ports, 5 default-all trunks and 16 brief rows
+  now match the device; live SNMP v2c collection, `probe_device` and `online-batch` succeeded
+  (dot1qPvid is unavailable on this firmware, so link_type remains a documented warning).
+
 ## [0.4.0] - 2026-12-22
 
 > Final polish round before real-device integration: SNMPv3 DES-CBC privacy and Q-BRIDGE link_type

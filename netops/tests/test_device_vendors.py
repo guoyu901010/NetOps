@@ -147,6 +147,45 @@ class RuijieTests(unittest.TestCase):
         d = decide(ev, table_path=NO_TABLE)
         self.assertEqual(d["diagnosis"], "正常")
 
+    def test_rgos114_real_grammar(self):
+        """RGOS 11.4 compact VLAN range, implicit access and default-all trunk."""
+        ev = _ev("ruijie_rgos114_switch.txt")
+        self.assertEqual(ev["meta"]["vendor"], "ruijie_rgos")
+        self.assertEqual(ev["meta"]["device"], "RG-SW-RGOS114")
+        self.assertEqual(ev["meta"]["version"], "S5700V2L_RGOS 11.4(1)B73")
+        self.assertEqual(ev["vlans"], [1, 2, 10, 20, 21, 222, 4000, 4093, 4094])
+        self.assertEqual(ev["vlan_details"], {})
+        # A bare "switchport mode trunk" allows all VLANs on RGOS/Cisco.
+        trunk = ev["interfaces"]["GigabitEthernet0/1"]
+        self.assertEqual(trunk["link_type"], "trunk")
+        self.assertEqual(trunk["allow_pass"], ["all"])
+        self.assertEqual(ev["interfaces"]["TenGigabitEthernet0/49"]["allow_pass"], ["all"])
+        # Explicit allow lists still win over the default-all fallback.
+        self.assertEqual(ev["interfaces"]["GigabitEthernet0/3"]["allow_pass"], ["10", "20"])
+        # RGOS omits the default mode line for access ports.
+        access = ev["interfaces"]["GigabitEthernet0/2"]
+        self.assertEqual(access["link_type"], "access")
+        self.assertEqual(access["pvid"], 10)
+        # RGOS prints a single global "no spanning-tree" line.
+        self.assertEqual(ev["stp"], {"mode": "disabled", "disabled_ports": []})
+        self.assertEqual(decide(ev, table_path=NO_TABLE)["diagnosis"], "STP 配置风险")
+
+    def test_rgos114_interface_brief(self):
+        rows = cisco_ios.parse_interface_brief(
+            "Interface                                IP-Address(Pri)      IP-Address(Sec)      "
+            "Status                 Protocol\n"
+            "VLAN 2                                   198.51.100.2/30      no address           "
+            "up                     up\n"
+            "VLAN 222                                 198.51.100.6/28      no address           "
+            "up                     down\n"
+            "Mgmt 0                                   no address           no address           "
+            "down                   down\n"
+        )
+        self.assertEqual([r["name"] for r in rows], ["VLAN2", "VLAN222", "Mgmt0"])
+        self.assertEqual([r["phy"] for r in rows], ["up", "up", "down"])
+        self.assertEqual([r["protocol"] for r in rows], ["up", "down", "down"])
+        self.assertTrue(all(r["in_errors"] is None and r["out_errors"] is None for r in rows))
+
 
 class JuniperTests(unittest.TestCase):
     def test_parse_and_rule(self):

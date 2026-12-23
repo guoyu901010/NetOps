@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .common import parse_static_route_cisco, parse_vlan_spec
+from .common import expand_compact, parse_static_route_cisco, parse_vlan_spec
 
 _SHORT = {
     "Gi": "GigabitEthernet", "Fa": "FastEthernet", "Te": "TenGigabitEthernet",
@@ -63,6 +63,8 @@ def parse_interface(name: str, body: list[str]) -> dict[str, Any]:
         parent, _, vid = name.rpartition(".")
         info["parent"] = parent
         info["vlan_id"] = int(vid) if vid.isdigit() else None
+    saw_access_vlan = False
+    saw_allowed_vlan = False
     for raw in body:
         ln = raw.strip()
         if not ln:
@@ -74,6 +76,7 @@ def parse_interface(name: str, body: list[str]) -> dict[str, Any]:
         m = re.match(r"^switchport access vlan\s+(\d+)$", ln)
         if m:
             info["pvid"] = int(m.group(1))
+            saw_access_vlan = True
             continue
         m = re.match(r"^switchport trunk native vlan\s+(\d+)$", ln)
         if m:
@@ -82,6 +85,7 @@ def parse_interface(name: str, body: list[str]) -> dict[str, Any]:
         m = re.match(r"^switchport trunk allowed vlan\s+(.+)$", ln)
         if m:
             info["allow_pass"] = _apply_allowed(info["allow_pass"], m.group(1))
+            saw_allowed_vlan = True
             continue
         m = re.match(r"^switchport trunk encapsulation\b", ln)
         if m:
@@ -104,6 +108,14 @@ def parse_interface(name: str, body: list[str]) -> dict[str, Any]:
         if m:
             info["eth_trunk"] = int(m.group(1))
             continue
+    if info["link_type"] == "trunk" and not saw_allowed_vlan:
+        # Cisco-like devices allow all VLANs on a trunk unless an allow list is
+        # configured.  RGOS 11.4 omits that default line from running-config.
+        info["allow_pass"] = ["all"]
+    elif info["link_type"] is None and saw_access_vlan:
+        # RGOS omits the default "switchport mode access" line and only prints
+        # the access VLAN, while operational state reports the port as ACCESS.
+        info["link_type"] = "access"
     return info
 
 
@@ -156,9 +168,9 @@ def parse_running_config(text: str, source: str = "inline") -> dict[str, Any]:
     if m:
         device = m.group(1)
     version = None
-    m = re.search(r"^version\s+(\S+)", text, re.M)
+    m = re.search(r"^version\s+(.+?)\s*$", text, re.M)
     if m:
-        version = m.group(1)
+        version = m.group(1).strip()
     else:
         m = re.search(r"Cisco IOS(?:\s+XE)? Software[^,]*,\s*Version\s+(\S+)", text)
         if m:
@@ -168,6 +180,11 @@ def parse_running_config(text: str, source: str = "inline") -> dict[str, Any]:
     details: dict[str, dict[str, Any]] = {}
     lines = text.splitlines()
     for idx, ln in enumerate(lines):
+        m = re.match(r"^vlan\s+range\s+(.+?)\s*$", ln)
+        if m:
+            # RGOS 11.4 collapses the VLAN database to one "vlan range" line.
+            vlans.update(expand_compact(parse_vlan_spec(m.group(1))))
+            continue
         m = re.match(r"^vlan\s+(\d+)(?:-(\d+))?\s*$", ln)
         if m:
             lo = int(m.group(1))
@@ -182,9 +199,10 @@ def parse_running_config(text: str, source: str = "inline") -> dict[str, Any]:
 
     blocks = _interface_blocks(text)
     interfaces = {name: parse_interface(name, body) for name, body in blocks.items()}
+    stp_mode = "disabled" if re.search(r"^no\s+spanning-tree\s*$", text, re.M) else None
     return {
         "device": device, "version": version, "vlans": sorted(vlans), "vlan_details": details,
-        "interfaces": interfaces, "stp": {"mode": None, "disabled_ports": []},
+        "interfaces": interfaces, "stp": {"mode": stp_mode, "disabled_ports": []},
         "routing": parse_routing(text), "source": source,
     }
 
@@ -203,11 +221,28 @@ def parse_interface_brief(text: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for ln in text.splitlines():
         m = re.match(r"^\s*(\S+)\s+(\S+)\s+(YES|NO)\s+(\S+)\s+(.+?)\s+(up|down)\s*$", ln)
-        if not m:
+        if m:
+            status = m.group(5).strip().lower()
+            name = _norm_iface(m.group(1))
+            phy_up = status == "up"
+            rows.append({"name": name, "phy": "up" if phy_up else "down",
+                         "protocol": m.group(6).lower(), "in_errors": None, "out_errors": None})
             continue
-        status = m.group(5).strip().lower()
-        name = _norm_iface(m.group(1))
-        phy_up = status == "up"
-        rows.append({"name": name, "phy": "up" if phy_up else "down",
-                     "protocol": m.group(6).lower(), "in_errors": None, "out_errors": None})
+        # RGOS 11.4: "VLAN 2  198.51.100.2/30  no address  up  up" (columns are
+        # separated by two or more spaces and interface names contain a space).
+        parts = re.split(r"\s{2,}", ln.strip())
+        if len(parts) != 5:
+            continue
+        name, _ip_primary, _ip_secondary, status, protocol = parts
+        status_low = status.strip().lower()
+        protocol_low = protocol.strip().lower()
+        if status_low not in ("up", "down", "administratively down"):
+            continue
+        if protocol_low not in ("up", "down"):
+            continue
+        if not name or name.lower() == "interface":
+            continue
+        rows.append({"name": _norm_iface(re.sub(r"\s+", "", name)),
+                     "phy": "up" if status_low == "up" else "down",
+                     "protocol": protocol_low, "in_errors": None, "out_errors": None})
     return rows

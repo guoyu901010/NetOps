@@ -91,7 +91,7 @@
 | 华为 VRP | `sysname`、`Vlanif`、`port trunk allow-pass` | VLAN、Vlanif、Trunk/access、STP、Eth-Trunk、子接口、路由 |
 | H3C Comware（v5/v7） | `Comware`、`port trunk permit vlan`、`Vlan-interface` | 同上（含 `permit vlan`） |
 | 思科 IOS / IOS-XE | `hostname`、`switchport`、`ip route`、`router ospf/bgp` | VLAN、Trunk(native/allowed/add/remove)、access、路由口、shutdown、路由 |
-| 锐捷 RGOS | `Ruijie`/`RGOS` | 同思科（`allowed vlan only`） |
+| 锐捷 RGOS | `Ruijie`/`RGOS` | 同思科；RGOS 11.4 实测：`vlan range`、隐含 access、默认全放通 Trunk、全局 `no spanning-tree`、RGOS 两列空格式 `show ip interface brief` |
 | 中兴 ZXROS | `ZTE`/`ZXR10`/`gei_x/y`、`switchport trunk vlan` | 端口/VLAN/Trunk/access/STP、smartgroup、路由 |
 | Juniper Junos | `set ...` 或块状 `{ }` 配置 | set 与 brace 两种格式：接口/单元、inet 地址、ether-switching、路由 |
 | 通用兜底 | 以上均不匹配 | 尽力解析主机名、接口地址、shutdown、路由 |
@@ -156,7 +156,7 @@
   - **`Tests and coverage`**：`pip install -r requirements-dev.txt` → `pwsh -NoProfile -File scripts/ci.ps1`；上传 `artifacts/coverage.xml`、`htmlcov/`、`doctor.json`、`artifacts/sbom.cdx.json`（`continue-on-error: true`，账号配额不足不阻断）。
   - **`Build and installer`**：安装 Inno Setup 6.7.3（官方 release 安装包，SHA256 固定）→ `pip install -r requirements-build.txt` → `pwsh -NoProfile -File build_dist.ps1 -NoSign` → 校验 zip/NetOps.exe/NetOpsCLI.exe/Setup/SHA256SUMS → 运行 `test_installer_assets`（2 项产物测试不再 skip）+ `test_signing_assets` → 上传 `netops-windows-build` 产物（continue-on-error）。
 - 本地等价：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`：compile check → JSON 资产 parse → **ruff** → **mypy** → 测试+覆盖率（`scripts/coverage.ps1`，**branch 已启用**）→ **SBOM**（`scripts/make_sbom.py`）→ `netops --help` → `netops doctor --out artifacts/doctor.json`。`coverage.ps1` 支持 `-FailUnder`（默认 75）和 `-NoHtml/-NoXml`。
-- 覆盖率配置 `.coveragerc`：`source=netops`，`omit=netops/tests/*`，`branch=True`，`fail_under=75`；当前 **1253 项测试（48 个文件）**；本地全量 1253 OK；覆盖率 **83.69% line / 78.74% branch（combined 82.37%）**：16,898 stmts / 2,756 miss、6,124 branches / 1,302 miss。`ruff check .`（E9/F）与 `mypy`（config/names/trend）通过；`artifacts/sbom.cdx.json`（CycloneDX 1.5，23 组件本地 / CI dev 环境约 10 个）。
+- 覆盖率配置 `.coveragerc`：`source=netops`，`omit=netops/tests/*`，`branch=True`，`fail_under=75`；当前 **1256 项测试（48 个文件）**；本地全量 1256 OK；覆盖率 **83.71% line / 78.78% branch（combined 82.40%）**：16,934 stmts / 2,758 miss、6,144 branches / 1,304 miss。`ruff check .`（E9/F）与 `mypy`（config/names/trend）通过；`artifacts/sbom.cdx.json`（CycloneDX 1.5，23 组件本地 / CI dev 环境约 10 个）。
 - **硬件抓包测试与管道挂起（根因已隔离）**：`test_capture_live.py` 的 3 项硬件 sniff 用例在**子 Python 进程**执行（`stdout=DEVNULL, stderr=DEVNULL, timeout=45~60`）；`scripts/coverage.ps1` 不设 `NETOPS_SKIP_LIVE_HW`，本地全跑；`NETOPS_SKIP_LIVE_HW=1` 仅作紧急跳过开关。托管 runner 无 Npcap → 3 项 skip；`test_pcap_analyzer` 的 real-sample 测试需设置 `NETOPS_REAL_SAMPLE`（本地默认 `netops/logs/pcap/real-sample.pcapng`，被 gitignore），托管无样本 → 1 项 skip。
 - `.github/workflows/release.yml`：**手动** `workflow_dispatch`（`tag`、可选 `version`、`publish` 默认 false、`prerelease` 默认 true）。校验 tag 语义/版本一致/main 来源；`SIGN_PFX_BASE64`+`SIGN_PFX_PASSWORD` 同时存在则用 PFX 签名并要求 Authenticode `Valid`，否则 unsigned 构建；上传 zip/Setup/SHA256SUMS/LICENSE artifact；仅 `publish=true` 才用 `gh release create` 发布（拒绝覆盖 `v0.1.0`）。当前没有配置签名 secrets。
 - `requirements-dev.txt`：`scapy==2.8.0`、`coverage==7.18.0`、`pywin32==312`、`PyYAML==6.0.5`、`ruff==0.17.5`、`mypy==1.20.2`、`cryptography==50.0.2`（SNMPv3 AES）；`requirements-build.txt` 另加 `pyinstaller==6.22.3`、`pillow==13.0.0`、`cryptography==50.0.2`、`bcrypt==5.1.0`、`zstandard==0.26.0`。`.gitignore` 还忽略 `netops/known_hosts(.old)`、`NetOps.spec`、`artifacts/`。
@@ -204,7 +204,7 @@ netops/
         pages_home.py pages_endpoint.py pages_device.py pages_pcap.py pages_history.py pages_settings.py
         onboarding.py tray.py（pywin32 可选） smoke.py __main__.py
   schema/*.json                    数据契约
-  tests/                           48 个 test_*.py（1253 项）+ fixtures
+  tests/                           48 个 test_*.py（1256 项）+ fixtures
 # 仓库根：README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md THIRD_PARTY_NOTICES.md HANDOVER.md docs/ARCHITECTURE.md
 #          scripts/ci.ps1 coverage.ps1 bench_pcap.py install-dev-cert.ps1 uninstall-dev-cert.ps1 new-dev-cert.ps1
 #                  netops_scheduled_check.ps1 register_netops_scheduled_task.ps1 unregister_netops_scheduled_task.ps1
@@ -219,7 +219,7 @@ netops/
 & $py -m unittest discover -s netops/tests -t . -v
 ```
 
-当前 **1253 个用例（48 个测试文件）**：端点/设备/抓包/动作码表/冲突/覆盖度/厂家解析/SSH/漂移/批量/执行层/审计/历史/无头 GUI/交付体验；抓包覆盖专家锚点、IPv6 AAAA、DNS/TCP 耗时与慢流 Top、TLS 失败原因、回退 IPv6/TLS、异常卡片点击定位、大端/多 section/if_tsoffset、可配阈值；修复闭环、诊断包、合规检查、多基线、在线批量（硬超时/取消/进度/并发）、SNMP（GETBULK/IPv6/显式 community）、巡检趋势；安全（`test_security_hardening.py` 31 项：匿名化、bundle/报告/GUI 脱敏、SSH known_hosts）；定时巡检（`test_scheduled_tasks.py` 36 项）；工程化覆盖 `test_gui_split.py` 9 项（冻结 AST 基线，无 skip）、`test_engineering_assets.py` 41 项（CI/release workflow、Node24、无本机路径、Python 解析、定时脚本随包、ruff/mypy/SBOM）、`test_cli_entry.py` 12 项、`test_signing_assets.py` 6 项、`test_cli_console_encoding.py` 2 项。0.3.0 新增覆盖：SNMPv3/USM（`test_snmp_v3.py` 44 项）、GETBULK/L2/部分失败（`test_snmp.py` 132 项）、设备清单编辑器与连通性探测（`test_inventory_dialog.py`、`test_probe.py`）、pcap 帧/流（`test_pcap_raw.py`、`test_pcap_schema.py`、`test_pcap_frames_presenter.py`；`test_pcap_analyzer.py` 62 项）、单设备超时（`test_online_batch_timeout.py`）、`collect` 选设备（`test_collect_device_select.py`）、`update`/`web`（`test_update.py`、`test_webui.py`）、CLI SNMP 覆盖（`test_cli_snmp_flags.py`）。
+当前 **1256 个用例（48 个测试文件）**：端点/设备/抓包/动作码表/冲突/覆盖度/厂家解析/SSH/漂移/批量/执行层/审计/历史/无头 GUI/交付体验；抓包覆盖专家锚点、IPv6 AAAA、DNS/TCP 耗时与慢流 Top、TLS 失败原因、回退 IPv6/TLS、异常卡片点击定位、大端/多 section/if_tsoffset、可配阈值；修复闭环、诊断包、合规检查、多基线、在线批量（硬超时/取消/进度/并发）、SNMP（GETBULK/IPv6/显式 community）、巡检趋势；安全（`test_security_hardening.py` 31 项：匿名化、bundle/报告/GUI 脱敏、SSH known_hosts）；定时巡检（`test_scheduled_tasks.py` 36 项）；工程化覆盖 `test_gui_split.py` 9 项（冻结 AST 基线，无 skip）、`test_engineering_assets.py` 41 项（CI/release workflow、Node24、无本机路径、Python 解析、定时脚本随包、ruff/mypy/SBOM）、`test_cli_entry.py` 12 项、`test_signing_assets.py` 6 项、`test_cli_console_encoding.py` 2 项。0.3.0 新增覆盖：SNMPv3/USM（`test_snmp_v3.py` 44 项）、GETBULK/L2/部分失败（`test_snmp.py` 132 项）、设备清单编辑器与连通性探测（`test_inventory_dialog.py`、`test_probe.py`）、pcap 帧/流（`test_pcap_raw.py`、`test_pcap_schema.py`、`test_pcap_frames_presenter.py`；`test_pcap_analyzer.py` 62 项）、单设备超时（`test_online_batch_timeout.py`）、`collect` 选设备（`test_collect_device_select.py`）、`update`/`web`（`test_update.py`、`test_webui.py`）、CLI SNMP 覆盖（`test_cli_snmp_flags.py`）。
 
 ## 0.2.x / 0.3.0 新增配置 / 运维速查
 

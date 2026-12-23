@@ -970,3 +970,52 @@ Lead + 5 个 teammate 并行：`inv-gui`(task-5)、`snmp-pro`(task-6)、`pcap-pr
 - 真机联调所需条件：真机 + 管理面可达 + 只读 SSH 密钥账号（`BatchMode=yes`，无交互密码）或 SNMP v1/v2c/v3 凭据 + `netops/inventory.json`（GUI「设备清单…」可编辑高级 SNMP/v3 字段并测试连通性）。首轮命令见 NEXT_SESSION §0。
 - 仍待（非阻塞）：真机联调；SignPath（暂缓）；公开受信签名；旧 release 保留；1 个 Pillow advisory；可选边界见 §28.8。
 - 会话备注：本会话出现过 1 次系统自动上下文压缩（会话开头 checkpoint）；其余交接信息已写入本文件与 NEXT_SESSION。
+
+---
+
+## 30. 2026-12-23 上午：首轮真机联调（锐捷 RGOS 11.4）
+
+### 30.1 设备、授权与结论
+
+- 用户提供：锐捷 **S5750V2-48GT4XS-L**，软件 **S5700V2L_RGOS 11.4(1)B73**，管理地址（已脱敏，仅在本地 `netops/inventory.json`），本机直连；给了登录账号/口令（不再写入公开仓库）。
+- **真机联调已开始且在线 SNMP 采集已打通**：`probe_device`（GUI 测试连通性同 API）成功；`collect --device --snmp` 成功（errors 0，warnings 1）；`online-batch` total=1/ok=1/failed=0，collector=snmp。
+- 用户明确授权临时添加一条**只读** SNMP community 并保留（用于 NetOps 真机采集器验证）；没有授权改固件/SSH/其它配置。未执行 `write memory`，当前条目只在 running-config（`show startup-config` 无 SNMP 行，重启失效）。
+- 过程中曾因 RGOS 的 `?` help 回放机制误应用 `snmp-server community PLACEHOLDER`，已立即 `no snmp-server community PLACEHOLDER` 并复核清空；随后只添加了生成的随机只读 community。正常配置仅 1 条 `snmp-server community 7 <hidden> ro`。详见本地 `artifacts/real-device/integration-report.md`。
+
+### 30.2 连接事实（重要，避免误判）
+
+- TCP 23 关闭；**TCP 22 开放**，banner `SSH-2.0-RGOS_SSH_1.0`。用户用 SecureCRT 的“telnet 登录”实际是 SSH。
+- 设备 SSH 只 offer：KEX `diffie-hellman-group-exchange-sha1` / `group14-sha1` / `group1-sha1`；主机密钥仅 `ssh-rsa`，实测 **768 bit**（MD5 `3aaba900f414b795344b16dba1232232`）；另有 legacy MAC/密码套件。
+- 系统 OpenSSH 9.5（NetOps 在线 SSH 使用）默认失败 `no matching key exchange method found`；加 legacy KEX/HostKeyAlgorithms/MAC 后仍 `Invalid key length`（768-bit RSA 被拒；`RequiredRSASize=768` 也无效）。NetOps SSH 还是 `BatchMode=yes` + 私钥设计；此设备账号为口令 + 独立 enable 口令，且 Paramiko `exec_command`（无 PTY）超时、`invoke_shell` 正常（设备只可靠支持交互 shell）。**NetOps 现有 SSH 在线采集路径对该旧 RGOS 不可用，未修改产品 SSH 传输层。**
+- 为取得配置/核对解析，新增仅本地的 `artifacts/real-device/rgos_session.py`：只在进程内给 Paramiko 注册 group14-sha1 + ssh-rsa/SHA1，口令读环境变量，登录后 `enable`，仅 `terminal length 0` / `show ...` 只读命令；不进产品、不提交。命令 `show version / privilege / running-config / startup-config / ip interface brief / interfaces / interfaces status / switchport / trunk / vlan / spanning-tree / ip route / snmp` 均已捕获。
+
+### 30.3 真实配置解析差异（已修复 + 测试）
+
+修复前（`artifacts/real-device/offline-parsed.json`）→ 修复后（`offline-parsed-final.json`），对照真实 `show ...`：
+
+- **VLAN**：真实 `vlan range 1-2,222,...,4093-4094` 共 **20** 个；修复前 0 → 修复后 20，集合与 `show vlan` 一致。
+- **端口角色**：设备 `show interfaces switchport` = 47 ACCESS + 5 TRUNK（52 物理口）；配置只有 `switchport access vlan N` 省略默认 `mode access`；修复前 5 trunk + 47 None → 修复后 47 access + 5 trunk（0 差异）。access pvid 47/47 与真实一致。
+- **Trunk 默认全放通**：5 个 trunk 真实 `VLAN lists ALL`；修复前 `allow_pass=[]`（会误报 trunk 缺 allow-pass）→ 修复后 `['all']`（显式 allowed 列表仍优先）。
+- **版本**：`version S5700V2L_RGOS 11.4(1)B73` 修复前只取第一 token `S5700V2L_RGOS` → 修复后完整。
+- **`show ip interface brief`**：RGOS 11.4 是 `Interface IP-Address(Pri) IP-Address(Sec) Status Protocol` 的 5 列（2+ 空格分隔）、无 YES/NO/Method；修复前 0 行 → 修复后 16 行（15 VLAN + Mgmt0，13 up/up + 2 up/down + Mgmt0 down/down）。原 Cisco classic 格式仍支持。
+- **全局 STP**：配置 `no spanning-tree`（`show spanning-tree` = `No spanning tree instance exists.`）；修复后 `stp.mode='disabled'`；`analysis.config_problems/config_overview`、`classify_device`、`presenters.device_check_rows` 均提示“STP 全关/STP 配置风险”。（SNMP 路径的 `stp.disabled_ports` 无法看到全局关闭，见 30.4。）
+- 中文 description 为 **GBK**：`collect_from_file`/`_read_text` 本有 gb18030 回退，读取原始 GBK 导出正确；不要把先被 UTF-8 有损解码的文本当原始输入。
+- 生成 `netops/tests/fixtures/vendor_configs/ruijie_rgos114_switch.txt`（**脱敏合成**，不是真机原文）。`test_device_vendors.py` +2 项、`test_config_analysis.py` +1 项；`test_baselines.py` fixture count 12→13。修改：`netops/device/cisco_ios.py`、`netops/device/analysis.py`、`netops/decide/rules_device.py`、`netops/gui/presenters.py`。
+
+### 30.4 在线 SNMP v2c（真实设备）
+
+- `netops/inventory.json`（gitignored）已写入本机实际设备：vendor `ruijie_rgos`，protocol `snmp`，v2c，只读 community，port 161 / timeout 2.0 / retries 1 / bulk_size 16。community 由 `secrets.token_hex` 生成，仅在本机 `netops/inventory.json` 与 `artifacts/real-device/snmp-community.secret`；绝不进提交。
+- `probe_device`：ok=true, kind=snmp, elapsed 25ms, detail 为 sysDescr 的 Ruijie 型号串。
+- `snmp-real-baseline.json`：meta.collector=`snmp`, mode=`online`, errors=[], warnings 仅 1 条：`dot1qPvid` 无有效数据，`link_type` 保持 None。`vlans=20`（vlan_details 20）、`interfaces=69`、`interface_brief=69`。69=IF-MIB 的 52 物理 + 15 VLAN + Mgmt + Null0。
+- 对 52 个物理口：SNMP 的 up/down 与 `show interfaces status` **52/52 一致**（up 28 / down 24）；up 口的速率 1000M/100M 也一致；`Gi0/29` SNMP in_errors=17/out_discards=12654 与 `show interfaces` 原文（17 input errors/2 CRC/12654 dropped）一致。
+- 按设计保守：RGOS 11.4 的 Q-BRIDGE **dot1qPvid 无有效数据**，即便有静态 egress/untagged 表也不推断 `link_type`；因此 SNMP 证据所有物理口 `link_type=None`、`pvid=None`；`config_overview` 端口角色为 0/0，**不能用于漂移比对**。warning 已诚实记录。
+- `online-batch-real.json`：summary `{total:1, ok:1, failed:0, healthy:0, faults:1, by_diagnosis:{"设备端口 Down":1}}`；item diagnosis=设备端口 Down high，problems=`设备端口 Down` 与 `接口错包/丢包`。SNMP 的 25 个 down 口=24 个真实 down 物理口 + Mg0（真实 `show ip interface brief` 的 Mgmt0 down/down）；均为实际状态，但“空闲下联口 down 是否算故障”需人工判断（高置信规则会显得过度告警）。
+- SNMP 接口名是 ifName 缩写（Gi0/1, Te0/49, Vl2, Mg0, Nu0）且 collector 全置 kind=physical；`canonical_ifname` 能映射 Gi/Te 但还未映射 Vl/Nu，若以后要 SNMP↔配置比较/漂移需补。
+- 无 SNMP 配置前用 `public` 探过：timeout；`show snmp` 计数从 0→2 packets input、2 Unknown community name，证实 UDP 161/agent 正常只是 community 不匹配；之后授权后新建 RO 即可工作（不要把 public 当默认可用）。
+
+### 30.5 验证状态与仍待确认
+
+- 全量：**1256 tests / 48 files OK**（`python -m unittest discover`，1256 在 78s 内通过）。本地 `scripts/ci.ps1` **通过**（ci.log）：compile/ruff/mypy/JSON/coverage/CLI/doctor/SBOM 全 OK；覆盖率 **83.71% line / 78.78% branch / combined 82.40%**（16,934 stmts/2,758 miss；6,144 branches/1,304 miss；`.coverage` 实测）。README 与 netops README 当前态计数/覆盖率已同步；CHANGELOG `[Unreleased]` 已记录 RGOS 实机修复。未重建 dist（仍是已发布 v0.4.0 的构建；本次代码改动未进 release 包），未发布新 release。
+- 已跑 `netstat --top 10 --watch 2 --count 3`（rc=0）和 `doctor`（inventory 检查 ok）。
+- **待用户确认**：(1) 是否把已保留的只读 SNMP community 写入启动配置（当前只 running-config，重启消失；需 `write memory` 才能持久）；(2) 是否要投入解决 NetOps 旧 SSH 兼容（本设备是 768-bit 主机密钥+旧 KEX+口令/交互 shell，建议不要默认改设备）。
+- 本地证据全部在 gitignored `artifacts/real-device/`；**不要提交/外传 `inventory.json`、`snmp-community.secret`、原始 running-config**。公开仓库只放脱敏合成 fixture 与无需秘密的报告。

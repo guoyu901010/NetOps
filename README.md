@@ -32,7 +32,7 @@ v0.4.0 资产：`NetOps-v0.4.0-win64.zip`（34,246,198 B / SHA256 `017174c7b37de
 python -m pip install -r requirements-dev.txt
 python -m netops --help                 # CLI
 python -m netops.gui                    # 图形界面
-python -m unittest discover -s netops/tests -t .   # 1253 tests
+python -m unittest discover -s netops/tests -t .   # 1256 tests
 ```
 
 打包/安装器（需 Inno Setup 6.7.3 + `requirements-build.txt`）：
@@ -61,7 +61,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build_dist.ps1
 
 ## 测试与 CI
 
-- 全量：**1253 项测试**（48 个文件），本地 0 fail；覆盖率 **83.69% line / 78.74% branch**（combined 82.37%；16,898 stmts / 2,756 miss，6,124 branches / 1,302 miss）；`fail_under=75`，`.coveragerc` 已启用 `branch=True`。另：`ruff check .`（E9/F）、`mypy`（config/names/trend 3 文件）、CycloneDX 1.5 **SBOM**（`artifacts/sbom.cdx.json`）。
+- 全量：**1256 项测试**（48 个文件），本地 0 fail；覆盖率 **83.71% line / 78.78% branch**（combined 82.40%；16,934 stmts / 2,758 miss，6,144 branches / 1,304 miss）；`fail_under=75`，`.coveragerc` 已启用 `branch=True`。另：`ruff check .`（E9/F）、`mypy`（config/names/trend 3 文件）、CycloneDX 1.5 **SBOM**（`artifacts/sbom.cdx.json`）。
 - 本地：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\ci.ps1`（compile → JSON 资产 → ruff → mypy → 测试+覆盖率(branch) → SBOM → CLI --help → doctor）。
 - GitHub Actions（`.github/workflows/ci.yml`，`windows-latest` + Python 3.13，Actions Node24）：
   - `Tests and coverage`：快速测试 + 覆盖率；

@@ -173,8 +173,12 @@ def config_problems(ev: dict, decision: dict | None = None) -> list[dict[str, st
                          "detail": f"{len(bad)} 个 Trunk 口配置不一致："
                                    + "；".join(f"{n}（{why}）" for n, why in bad[:10]) + tail})
 
-    stp_off = (ev.get("stp") or {}).get("disabled_ports") or []
-    if stp_off:
+    stp = ev.get("stp") or {}
+    stp_off = stp.get("disabled_ports") or []
+    if stp.get("mode") == "disabled":
+        problems.append({"severity": "warning", "item": "STP 配置",
+                         "detail": "全局关闭 STP（no spanning-tree）"})
+    elif stp_off:
         tail = " …" if len(stp_off) > 15 else ""
         problems.append({"severity": "warning", "item": "STP 配置",
                          "detail": f"{len(stp_off)} 个物理口关闭了 STP：" + "、".join(stp_off[:15]) + tail})
@@ -220,7 +224,8 @@ def config_overview(ev: dict) -> list[tuple[str, str]]:
     access_cnt = sum(1 for i in ifaces.values() if i.get("link_type") == "access")
     l3 = _l3_ifaces(ifaces)
     shut = [n for n, i in ifaces.items() if i.get("shutdown") and i.get("kind") == "physical"]
-    stp_off = (ev.get("stp") or {}).get("disabled_ports") or []
+    stp_full = ev.get("stp") or {}
+    stp_off = stp_full.get("disabled_ports") or []
     routing = ev.get("routing") or {}
     dyn = routing.get("dynamic_protocols") or []
     dflt = routing.get("default_routes") or []
@@ -242,7 +247,8 @@ def config_overview(ev: dict) -> list[tuple[str, str]]:
         ("接口构成", f"共 {len(ifaces)} 个" + ("：" + "、".join(parts) if parts else "")),
         ("端口角色", f"Trunk {trunk_cnt} 个、Access {access_cnt} 个、三层口 {len(l3)} 个"
                  + (f"、shutdown {len(shut)} 个" if shut else "")),
-        ("STP", f"{len(stp_off)} 个物理口关闭 STP" if stp_off else "未发现关闭 STP 的端口"),
+        ("STP", "STP 全局关闭" if stp_full.get("mode") == "disabled"
+                else (f"{len(stp_off)} 个物理口关闭 STP" if stp_off else "未发现关闭 STP 的端口")),
         ("路由", route_txt),
     ]
     intent = ev.get("intent") or {}

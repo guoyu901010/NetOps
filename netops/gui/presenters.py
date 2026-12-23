@@ -260,8 +260,11 @@ def device_check_rows(ev: dict, allow_contains=None) -> list[tuple[str, str, str
         allow_contains = _allow
     rows: list[tuple[str, str, str, str]] = []
     ifaces = ev.get("interfaces") or {}
-    stp_off = (ev.get("stp") or {}).get("disabled_ports") or []
-    if stp_off:
+    stp = ev.get("stp") or {}
+    stp_off = stp.get("disabled_ports") or []
+    if stp.get("mode") == "disabled":
+        rows.append(("STP 配置", "警告", "设备全局关闭 STP（no spanning-tree）", "warn"))
+    elif stp_off:
         rows.append(("STP 配置", "警告", f"{len(stp_off)} 个端口关闭了 STP：" + "、".join(stp_off[:8]), "warn"))
     else:
         rows.append(("STP 配置", "正常", "未发现关闭 STP 的端口", "ok"))
